@@ -118,8 +118,6 @@ nav:
       - MissUnit: frontend/ICache/MissUnit.md
       - Replacer: frontend/ICache/Replacer.md
       - CtrlUnit: frontend/ICache/CtrlUnit.md
-    - PC Class: 
-      - frontend/Pruned_Address/index.md
   - Backend:
     - backend/index.md
     - Control Block (CtrlBlock): 

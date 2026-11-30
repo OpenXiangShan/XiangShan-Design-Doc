@@ -56,7 +56,7 @@ ITTAGE 与 TAGE 类似，采用多种历史长度表进行预测。香山昆明�
 - `usefulCnt`：是否优先避免被新分配项替换
 - `paddingBit`：填充位，使 entry 位宽与 SRAM 数据布局对齐
 
-默认参数下，逻辑目标偏移为 20 位。由于 RISC-V 指令地址最低位为 0，`PrunedAddr` 在物理存储中省去该位。`confidenceCnt` 使用 2 位无符号饱和计数器：
+默认参数下，逻辑目标偏移为 20 位。`confidenceCnt` 使用 2 位无符号饱和计数器：
 
 | 数值 | 含义 |
 | ---: | --- |
@@ -139,7 +139,6 @@ target = target region || TargetWidth 位低位偏移
 
 ```plaintext
 | guard(1) | target region(VAddrBits - 20) | targetOffset(20 logical bits) |
-                                  offset 的最低位在 PrunedAddr 存储中被省去
 ```
 
 预测时需要区分 PC 高位的两种情况：

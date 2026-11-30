@@ -56,7 +56,7 @@ Each ITTAGE entry contains:
 - `usefulCnt`: whether the entry should be protected from replacement by a newly allocated entry
 - `paddingBit`: padding that aligns the entry width with the SRAM data layout
 
-With the default parameters, the logical target offset is 20 bits wide. Since the least significant bit of a RISC-V instruction address is 0, `PrunedAddr` omits that bit from physical storage. `confidenceCnt` is a 2-bit unsigned saturating counter:
+With the default parameters, the logical target offset is 20 bits wide. `confidenceCnt` is a 2-bit unsigned saturating counter:
 
 | Value | Meaning |
 | ---: | --- |
@@ -139,7 +139,6 @@ The complete `GuardedPc` layout can be written as:
 
 ```plaintext
 | guard(1) | target region(VAddrBits - 20) | targetOffset(20 logical bits) |
-                                  The least significant offset bit is omitted in PrunedAddr storage
 ```
 
 Prediction distinguishes two cases for the high address bits:

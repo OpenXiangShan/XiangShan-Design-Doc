@@ -118,8 +118,6 @@ nav:
       - MissUnit: frontend/ICache/MissUnit.md
       - Replacer: frontend/ICache/Replacer.md
       - CtrlUnit: frontend/ICache/CtrlUnit.md
-    - PC类: 
-      - frontend/Pruned_Address/index.md
   - 后端:
     - backend/index.md
     - 控制模块 CtrlBlock: 
