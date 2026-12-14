@@ -426,12 +426,13 @@ Additionally, vaNeedExt must be added to the output. Specifically:
           the offset from fullva (0xffb). Here, fullva is always valid,
           regardless of whether checkfullva is asserted.
        5. The TLB determines whether a page crossing occurs by comparing fullva
-          with vaddr. The specific logic is: `crossPageVaddr = Mux(fullva[12] ≠
-          vaddr[12], vaddr, fullva)`. That is, if bit 12 of fullva and vaddr
-          differ (indicating a cross to a different page), use vaddr; otherwise,
-          use fullva. For onlyStage2 mode, gpaddr is directly equal to
-          crossPageVaddr; for other modes, gpaddr is formed by concatenating
-          gvpn with the offset from crossPageVaddr.
+          with vaddr. The specific logic is:
+          `crossPageVaddr = Mux(fullva[12] ≠ vaddr[12], vaddr, fullva)`. That
+          is, if bit 12 of fullva and vaddr differ (indicating a cross to a
+          different page), use vaddr; otherwise, use fullva. For onlyStage2
+          mode, gpaddr is directly equal to crossPageVaddr; for other modes,
+          gpaddr is formed by concatenating gvpn with the offset from
+          crossPageVaddr.
 4. When vaNeedExt is valid (under what circumstances it is used)
    1. In the memory access queue (load queue/store queue), to save area, the
       original 64-bit address is truncated to 50 bits for storage. However, when
@@ -881,7 +882,7 @@ must be sent to L2 TLB via the repeater.
 
 ## Interface timing
 
-### ITLB and Frontend interface timing {#sec:ITLB-time-frontend}
+### ITLB 与 Frontend 的接口时序 {#sec:ITLB-time-frontend}
 
 #### PTW Request from Frontend to ITLB Hits in ITLB
 
@@ -953,7 +954,7 @@ in the timing diagram of Figure 4.4 and the following timing description:
 * Cycle X+2: The resp_valid signal returned by the ITLB to the Frontend is set
   to 0.
 
-### DTLB and Memblock interface timing {#sec:DTLB-time-memblock}
+### DTLB 与 Memblock 的接口时序 {#sec:DTLB-time-memblock}
 
 #### PTW request sent by Memblock to DTLB hits in DTLB
 
@@ -1005,7 +1006,7 @@ similar to the scenario in [@fig:DTLB-time-hit]. The timing interaction between
 DTLB and L2 TLB is the same as the ptw_req and ptw_resp parts in
 [@fig:ITLB-time-miss].
 
-### TLB and tlbRepeater interface timing {#sec:L1TLB-tlbRepeater-time}
+### TLB 与 tlbRepeater 的接口时序 {#sec:L1TLB-tlbRepeater-time}
 
 #### TLB sends a PTW request to tlbRepeater
 

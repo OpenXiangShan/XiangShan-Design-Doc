@@ -1,9 +1,5 @@
 # Error Handling
 
-- Version: V2R2
-- Status: OK
-- Date: 2025/04/24
-
 ## Glossary of Terms
 
 | Abbreviation | Full name                                | Descrption                                               |
@@ -31,7 +27,7 @@
 Basic error handling logic: the Cache Level that detects the error reports it;
 the error status corresponding to the address is saved/propagated.
 
-    1. L2 Cache 将在 L2 Cache 检测到的 ECC/DataCheck Error 上报至 BEU，由 BEU 触发中断向软件报告错误
+    1. L2 Cache 将本地 Directory/DataStorage 检错结果上报至 BEU；来自下级 CHI 的 DataCheck 错误并入 denied/corrupt 传播，当前本地上报条件未直接包含该外来检查结果
     2. 对于来自 L1/L3 Cache 的请求，L2 Cache 会根据检测到的错误类型在通信中通知 L1/L3 Cache
     3. 对于来自 L1/L3 Cache 的错误数据，L2 Cache 会将错误类型记录在 meta 中
 
@@ -40,13 +36,11 @@ the error status corresponding to the address is saved/propagated.
 
 #### ECC Check Code
 
-The default ECC code for L2 Cache is currently SECDED. Meanwhile, L2 Cache also
-supports parity, SEC, and other error-correcting codes, which can be modified in
-Configs and configured at compile time. Related [Error Correction Code
-Reference](https://github.com/OpenXiangShan/Utility/blob/master/src/main/scala/utility/ECC.scala).
+L2 Cache 默认的 ECC 校验码为 SECDED。同时，L2 Cache 支持 parity、SEC 等校验码，可在 Configs
+中修改，编译时进行配置。相关[校验算法参考](https://github.com/OpenXiangShan/Utility/blob/master/src/main/scala/utility/ECC.scala)
 
-For SECDED, for an $n$-bit data, the required number of check bits $r$ must
-satisfy: $2^r \geq n + r + 1$
+SECDED 要求对于一个 $n$ 位的数据，先取 Hamming 校验位数 $h$，使其满足 $2^h \geq n + h + 1$；完整 SECDED
+还需要 1 bit 总奇偶位，因此校验位数为 $h + 1$。
 
 #### ECC processing flow
 
@@ -57,16 +51,13 @@ and the latter is stored together with the data in the array (SRAM) of the
 DataStorage.
 
 1. For tags, ECC encoding/decoding is performed directly on the tag as a unit.
-2. For data, based on physical design and the need for better error detection,
-   the data is currently divided into dataBankBits (128 bits) units for ECC
-   encoding/decoding. Therefore, under the SECDED algorithm requirements, for a
-   512-bit cache line, there should be 4 * 8 = 32 bits of check bits.
+2. 对于 data，基于物理设计以及便于检错的需求，将 data 划分成 dataBankBits（128 bits）的单元进行 ECC 编码/解码。在
+   SECDED 算法下，每个 128 bit 单元使用 9 bit 校验，编码后为 137 bit；对于 1 个 512 bit 的 cache
+   line，总计使用 4 × 9 = 36 bit 校验位
 
-When a memory access request reads from SRAM, the corresponding check code is
-synchronously read out. The MainPipe obtains the check results for the tag and
-data at stages s2 and s5, respectively. Upon detecting an error, the MainPipe
-collects error information at s5, the CoupledL2 arbitrates error signals from
-various Slices, and reports them to the BEU.
+当访存请求读取 SRAM 时，会同步读取出对应的校验码。MainPipe 会在 s2 和 s5 分别获得 tag 和 data 的校验结果。当 MainPipe
+检测到本地 ECC 错误后，会在 s5 收集错误信息，CoupledL2 仲裁各个 Slice 的错误信号，并上报至 BEU。数据读路径返回原始数据并使用
+`decode.error` 检错，没有将 `decode.corrected` 接回输出。
 
 ### Bus port
 
@@ -108,7 +99,7 @@ L2 Cache supports configurable Poison/DataCheck:
     - In L2 Cache, DataCheck defaults to odd parity
     - In the L2 Cache, DataCheck only verifies the data and does not check the
       entire packet.
-    - DataCheck errors are reported by the L2 Cache.
+    - DataCheck 校验错误并入 corrupt 继续传播
 
 When the L2 Cache receives data from the L3 Cache and detects an error:
 
@@ -119,25 +110,16 @@ When the L2 Cache receives data from the L3 Cache and detects an error:
 2. When respErr = NDERR/DERR, or any bit in the poison field is 1, or the
    dataCheck parity check detects an error, then MainPipe, when writing to
    Directory in s3, will set dataErr in the corresponding meta to 1.
-3. If dataCheck detects an error, it reuses the ECC error reporting process.
-   MainPipe collects the error information in s5 and reports it to BEU
+3. DataCheck 校验出错后并入 corrupt 传播
 
-When the L2 Cache transfers data to the L3 Cache:
+当 L2 Cache 向 L3 Cache 传输数据时，Tag 错误和 Data 错误分别影响请求可用性与数据可信度。通用的 CHI 错误语义可映射为
+NDERR 或 DERR，但不同通道和事务允许发送的响应并不相同。对有数据的 Write/Snoop 事务，当前 `TXDAT` 只发送 DERR 或 OK：
 
-1. If the L2 Cache detects a tag ECC error or the corresponding meta has tagErr
-   = 1, it sets respErr to NDERR and poison to all 0s.
-2. If the L2 Cache detects a data ECC error or the corresponding meta has
-   dataErr = 1, it sets respErr to DERR and the poison field to all 1s.
-3. If L2 Cache detects a data ECC error, or the corresponding meta has tagErr =
-   1 and dataErr = 1, then it will set respErr to NDERR and set poison to all
-   1s.
-4. If no errors are detected in the L2 Cache, respErr is set to OK and poison is
-   set to all 0s.
-5. The dataCheck field fills in the check code for odd parity check on the data.
+1. 当 `task.corrupt = 1` 时，respErr 为 DERR，poison 域置为全 1
+2. 当 `task.corrupt = 0` 时，respErr 为 OK，poison 域置为全 0
+3. dataCheck 域填充对 data 进行奇校验的校验码
 
-* In the current version, the L2-supported Write/Snoop transactions do not allow
-  respErr to be NDERR in the relevant data packet transmissions (thus, respErr
-  in TXDAT can only be DERR or OK in practice).
+因此，不能把通用的 Tag/Data 错误组合直接视为当前 `TXDAT` 实际可发送的全部响应；无数据 `TXRSP` 及其他事务需要通过各自的发送路径判断。
 
 Coherence State Handling (RN receives a request containing NDERR):
 
@@ -152,13 +134,12 @@ Coherence State Handling (RN receives a request containing NDERR):
 3. For Snoop, L2 probes L1 (ToN), replies with SnpResp_I and NDERR, and does not
    forward (does not reply with CompData) in any case; it temporarily does not
    set the corresponding L2 cache line to Invalid.
-4. For other transactions, L2 ensures the corresponding data cache state is not
-   upgraded (in the current version, this is guaranteed by 1)
+4. 对于其他事务，L2 保证相应数据缓存状态不升级
 
 ## Uncached memory access request error handling.
 
-In CoupledL2, the MMIOBridge converts error-related fields between TL and CHI
-but does not report any errors.
+CoupledL2 中 MMIOBridge 会将 TL 与 CHI 之间的错误处理相关域进行转换，但自身不直接上报错误。后级 Uncache Store
+会将返回的 denied/corrupt 形成 U_ECC 事件。
 
 CHI to TL (RXDAT/RXRSP).
 
@@ -170,11 +151,12 @@ CHI to TL (RXDAT/RXRSP).
 - Specifically, for RXRSP (e.g., Comp), since TL-SPEC requires certain response
   types (e.g., AccessAck) to have corrupt = 0, when respErr = NDERR/DERR, denied
   is set to 1.
-- When an error occurs, the ICache or DCache subsequently triggers a Hardware
-  Error, which is reported to the software for handling.
+- 出现错误后，应根据请求类型选择同步异常：NC/MMIO Load 的 denied 产生 Load Access Fault，仅 corrupt 产生
+  Hardware Error；MMIO Store 写完成响应的 DERR/NDERR 均转成 denied，产生 Store Access
+  Fault；取指路径的错误产生 Instruction Access Fault。Uncache Store 的错误还会形成 U_ECC 事件。
 
 TL to CHI (TXDAT).
 
 1. When corrupt = 1, set respErr to DERR and poison to all 1s
 2. When corrupt = 0, set respErr to OK and poison to all 0s
-3. The dataCheck field fills in the check code for odd parity check on the data.
+3. dataCheck 域填充对 data 进行奇校验的校验码

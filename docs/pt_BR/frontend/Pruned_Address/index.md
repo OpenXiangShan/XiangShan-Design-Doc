@@ -34,11 +34,9 @@
 `PrunedAddr`的设计目标是使用起来和`UInt`尽可能相同。但是，出于 Chisel
 的限制，这一目标并不能全部实现。在那些和`UInt`不同的地方，可以类比`Reg`或`Wire`。具体的使用指南如下：
 
-- 使用`PrunedAddrInit`进行从`UInt`到`PrunedAddr`的转换，例如`val addr1 =
-  PrunedAddrInit(addr2)`，其中`addr2`的类型是`UInt`
+- 使用`PrunedAddrInit`进行从`UInt`到`PrunedAddr`的转换，例如`val addr1 = PrunedAddrInit(addr2)`，其中`addr2`的类型是`UInt`
 - 使用`toUInt`进行从`PrunedAddr`到`UInt`的转换，例如`addr.toUInt`
-- `def +(offset: UInt)`这一方法仅当`offset`为立即数时才应被使用。对于其他情况，应当使用`def +(offset:
-  PrunedAddr)`。如果`offset`是`UInt`且不是立即数，应当将`offset`转换为`PrunedAddr`
+- `def +(offset: UInt)`这一方法仅当`offset`为立即数时才应被使用。对于其他情况，应当使用`def +(offset: PrunedAddr)`。如果`offset`是`UInt`且不是立即数，应当将`offset`转换为`PrunedAddr`
 
 ## 遗留问题
 

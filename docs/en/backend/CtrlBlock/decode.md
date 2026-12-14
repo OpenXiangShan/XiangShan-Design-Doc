@@ -284,11 +284,11 @@ and other information.
    value 2) and `virtualInstr` (exception value 22) two types of exceptions
     - **illegalInstr**
       - Check if the immediate selection is invalid.
-      - Exceptions when executing instructions under certain CSR settings.
+      - 指令在某些CSR设置下执行的异常
       - Vector-related exceptions are not checked in this module but are handled
         in the complex decoder.
     - **virtualInstr**
-      - Exceptions when executing instructions under certain CSR settings.
+      - 指令在某些CSR设置下执行的异常
 
 ### Secondary module DecodeUnitComp
 

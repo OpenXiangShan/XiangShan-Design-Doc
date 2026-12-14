@@ -82,7 +82,7 @@ With the addition of the H extension, the L2TLB now includes a Hypervisor Page
 Table Walker module primarily responsible for second-stage translation, along
 with partial architectural modifications to the L2TLB.
 
-### Supports Sv39 paging mechanism, translating virtual addresses to physical addresses {#sec:MMU-Support-Sv39}
+### 支持 Sv39 分页机制，将虚拟地址翻译成物理地址 {#sec:MMU-Support-Sv39}
 
 To achieve process isolation, each process has its own address space and uses
 virtual addresses. The MMU translates virtual addresses into physical addresses,
@@ -369,7 +369,7 @@ Table: Types of Exceptions Returned by TLB
 |   af_st   | StoreUnit or AtomicsUnit |         Indicates a store access fault occurred         |
 |  gpf_st   | StoreUnit or AtomicsUnit |    Indicates a store guest page fault has occurred.     |
 
-## Exception Handling Mechanism {#sec:MMU-exception}
+## 异常处理机制 {#sec:MMU-exception}
 
 The MMU module may generate exceptions including: guest page fault, page fault,
 access fault, and ECC check errors in the L2 TLB Page Cache. The ITLB, DTLB, and
@@ -419,7 +419,7 @@ Table: Possible MMU exceptions and handling procedures {#tbl:MMU-exceptions}
 |            |         ECC check error         |     Invalidate the current entry, return a miss result, and restart Page Walk.      |
 
 
-## Overall Design {#sec:MMU-overall}
+## 总体设计 {#sec:MMU-overall}
 
 The overall architecture of the MMU is shown in [@fig:MMU-arch-overall].
 

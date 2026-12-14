@@ -25,9 +25,8 @@ fetching.
    - It should be noted that the IPrefetchPipe s1 pipeline stage also performs
      PMP checks, which are identical to those performed here. Separate checks
      are conducted to optimize timing (avoiding the excessively long
-     combinational logic path: `ITLB(reg) -&gt; ITLB.resp -&gt; PMP.req -&gt;
-     PMP.resp -&gt; WayLookup.write -&gt; bypass -&gt; WayLookup.read -&gt;
-     MainPipe s1(reg)`).
+     combinational logic path:
+     `ITLB(reg) -&gt; ITLB.resp -&gt; PMP.req -&gt; PMP.resp -&gt; WayLookup.write -&gt; bypass -&gt; WayLookup.read -&gt; MainPipe s1(reg)`).
 3. Receives and registers the data and code returned by DataArray while
    monitoring MSHR responses. When both DataArray and MSHR responses are valid,
    the latter has higher priority.

@@ -33,7 +33,7 @@ and masks.
 Based on the pipeline output information, correctly sets ExceptionVec, vstart,
 and other relevant data when exceptions occur.
 
-### Feature 4: Threshold Backpressure {#sec:VLM-THRESHOLD}
+### 特性 4：阈值反压 {#sec:VLM-THRESHOLD}
 
 To prevent deadlock, when the number of free entries in the VLMergeBuffer is
 less than or equal to 6, a threshold reaction signal is generated and sent to

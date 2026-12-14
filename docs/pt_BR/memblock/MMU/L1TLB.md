@@ -279,10 +279,11 @@ gpaddr，所以出现客户机缺页时，需要重新进行 PTW。参见本文�
           vaddr（此时 offset 其实为 0x000），不会用到
           fullva；对于非跨页的非对齐请求，或对于跨页、且原始地址出现异常的非对齐请求，gpaddr 的生成会用到 fullva 的
           offset（0xffb）。这里 fullva 始终是有效的，和 checkfullva 是否拉高无关。
-       5. TLB 通过比较 fullva 与 vaddr 来判断是否跨页。具体逻辑为：`crossPageVaddr = Mux(fullva[12]
-          ≠ vaddr[12], vaddr, fullva)`。即如果 fullva 和 vaddr 的第 12
-          位不同（说明跨到了不同的页），则使用 vaddr；否则使用 fullva。对于 onlyStage2 模式，gpaddr 直接等于
-          crossPageVaddr；对于其他模式，gpaddr 由 gvpn 与 crossPageVaddr 的 offset 拼接而成。
+       5. TLB 通过比较 fullva 与 vaddr
+          来判断是否跨页。具体逻辑为：`crossPageVaddr = Mux(fullva[12] ≠ vaddr[12], vaddr, fullva)`。即如果
+          fullva 和 vaddr 的第 12 位不同（说明跨到了不同的页），则使用 vaddr；否则使用 fullva。对于
+          onlyStage2 模式，gpaddr 直接等于 crossPageVaddr；对于其他模式，gpaddr 由 gvpn 与
+          crossPageVaddr 的 offset 拼接而成。
 4. vaNeedExt 何时有效（在什么情况被使用）
    1. 在访存队列 load queue / store queue 中，处于节约面积的考虑，会将 64 位原始地址截断至 50 位保存，但在写入
       *tval 寄存器时，需要写入 64 位值。上文中已经介绍过，对于“原始地址中，虚拟地址或物理地址相关的异常”的异常，要保留原始完整 64

@@ -1,10 +1,5 @@
 # XiangShan ICache Design Document
 
-- Version: V2R2
-- Status: OK
-- Date: 2025/03/07
-- commit：[4b2c87ba1d7965f6f2b0a396be707a6e2f6fb345](https://github.com/OpenXiangShan/XiangShan/tree/4b2c87ba1d7965f6f2b0a396be707a6e2f6fb345)
-
 ## Glossary of Terms
 
 | Abbreviation | Full name                                | Description                                                                  |
@@ -145,7 +140,7 @@ documentation](WayLookup.md).
 
 #### Hardware prefetch and software prefetch
 
-After V2R2, ICache may accept prefetch requests from two sources:
+当前实现中，ICache 可能接受两个来源的预取请求：
 
 1. Hardware prefetch requests from Ftq, based on FDIP algorithm.
 2. The software prefetch request from LoadUint in Memblock is essentially the
@@ -234,14 +229,14 @@ exceptions in older documentation/code, though they do not actually cause
 `exception` as defined in the RISC-V manual. To avoid confusion, these will
 henceforth be called special cases:
 
-| Source   | Special Cases | Description                                             | Process                                                                                                                     |
-| -------- | ------------- | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| PMP      | mmio          | Physical address is in MMIO space                       | Disable fetching, mark the fetch block as mmio, and perform **non-speculative** fetching by IFU                             |
-| ITLB     | pbmt.NC       | Page attributes are non-cacheable and idempotent        | Disable instruction fetching, allowing the IFU to perform **speculative** fetching.                                         |
-| ITLB     | pbmt.IO       | Page attributes are non-cacheable and non-idempotent    | PMP MMIO                                                                                                                    |
-| MainPipe | ECC error     | Main pipeline detects ECC errors in MetaArray/DataArray | See [ECC section](#sec:icache-ecc); the old version is the same as ITLB af, while the new version performs automatic retry. |
+| Source   | Special Cases | Description                                             | Process                                                                                         |
+| -------- | ------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| PMP      | mmio          | Physical address is in MMIO space                       | Disable fetching, mark the fetch block as mmio, and perform **non-speculative** fetching by IFU |
+| ITLB     | pbmt.NC       | Page attributes are non-cacheable and idempotent        | Disable instruction fetching, allowing the IFU to perform **speculative** fetching.             |
+| ITLB     | pbmt.IO       | Page attributes are non-cacheable and non-idempotent    | PMP MMIO                                                                                        |
+| MainPipe | ECC error     | Main pipeline detects ECC errors in MetaArray/DataArray | 见[ECC 一节](#sec:icache-ecc)，通过失效和重取恢复                                                            |
 
-### Low-power design of DataArray with bank partitioning {#sec:icache-dataarray-per-bank-lowpower}
+### DataArray 分 bank 的低功耗设计 {#sec:icache-dataarray-per-bank-lowpower}
 
 Currently, each cacheline in the ICache is divided into 8 banks, bank0-7. A
 fetch block requires 34B of instruction data, so each access spans 5 consecutive
@@ -363,14 +358,8 @@ ITLB (i.e., assert `ITLB.flushPipe`).
 
 ### ECC {#sec:icache-ecc}
 
-First, it should be noted that the ICache, with default parameters, uses parity
-code, which only has 1-bit error detection capability and no error recovery
-capability. Strictly speaking, it cannot be considered ECC (Error Correction
-Code). However, on one hand, it can be configured to use secded code; on the
-other hand, we extensively use ECC in the code to name error detection and
-recovery-related functions (`ecc_error`, `ecc_inject`, etc.). Therefore, this
-document will still use the term ECC to refer to error detection, recovery, and
-injection functions to maintain consistency with the code.
+ICache 在默认参数下使用 parity code，可以检测奇数个比特错误，但不具备直接纠错能力。编码参数可以配置为使用 SECDED
+code。代码和本文档使用 ECC 指代错误检测、错误恢复和错误注入相关功能（`ecc_error`、`ecc_inject` 等）。
 
 The ICache supports error detection, error recovery, and error injection, which
 are part of the RAS[^ras] capability. Refer to the RISC-V RERI[^reri] manual for
@@ -388,12 +377,9 @@ When MissUnit refills data into MetaArray and DataArray, it calculates checksums
 for both meta and data. The former is stored in Meta SRAM along with the
 metadata, while the latter is stored in a separate Data Code SRAM.
 
-When a fetch request reads from SRAM, the check code is also read synchronously.
-The meta/data are verified in the s1/s2 stages of the MainPipe, respectively.
-Software can enable/disable this feature by writing specific values to the
-corresponding CSR bits. In versions from June to December, this is a custom CSR
-`sfetchctl`, which will later be replaced by mmio-mapped CSRs. For details,
-refer to the [CtrlUnit documentation](./CtrlUnit.md).
+当取指请求读取 SRAM 时，会同步读取出校验码，在 MainPipe 的 s1/s2 流水级中分别对 meta/data 进行校验。软件通过 MMIO 映射的
+`eccctrl.enable` 使能或关闭这一功能；未实例化 CtrlUnit 时，检查默认开启，详见 [CtrlUnit
+文档](./CtrlUnit.md)。
 
 In terms of error-checking code design, the ICache uses a configurable
 error-checking code, with the default being parity code, where the code is the
@@ -412,51 +398,19 @@ To reduce undetectable cases, the data is currently divided into DataCodeUnit
 (default 64-bit) units for separate parity checks. Therefore, for each 64B cache
 line, a total of $8(data) + 1(meta) = 9$ check codes will be calculated.
 
-When the s1/s2 pipeline stages of MainPipe detect an error, the following
-actions are taken:
+当 MainPipe 的 s1/s2 流水级检查到本地错误时，会进行以下处理：
 
-In versions from June to November:
+1. 向 BEU 报告错误；是否形成 NMI 取决于 BEU 掩码和 RNMI 接收条件。
+2. 失效出错项，并重新从 L2 Cache 取指，见[下节](#sec:icache-recover-from-error)。如果重新取指收到下级 TL
+   corrupt，则产生 Instruction Access Fault。
 
-1. Error handling: Triggers an access fault exception, handled by software.
-2. Error reporting: Reports errors to BEU, which will trigger an interrupt to
-   notify the software of the error.
-3. Cancel request: When an error is detected in MetaArray, the read ptag is
-   unreliable, making the hit determination unreliable. Thus, regardless of hit
-   status, no request is sent to L2 Cache. Instead, the exception is directly
-   forwarded to IFU and subsequently to the backend for handling.
+#### 错误自动恢复 {#sec:icache-recover-from-error}
 
-In subsequent versions (after
-[#3899](https://github.com/OpenXiangShan/XiangShan/pull/3899)), an automatic
-error recovery mechanism was implemented, so only the following processing is
-required:
+ICache 是只读缓存，不持有需要保留的唯一 dirty 数据副本，因此可以通过向 L2 Cache 重新发起 miss
+请求来尝试恢复。是否能够完全恢复仍取决于下级返回的数据是否可靠，以及本地是否存在持续故障。
 
-1. Error Handling: Refetch from L2 Cache, see [next
-   section](#sec:icache-recover-from-error).
-2. Error reporting: Same as above, reported to the BEU.
-
-#### Automatic Error Recovery {#sec:icache-recover-from-error}
-
-Note that, unlike the DCache, the ICache is read-only, meaning its data cannot
-be dirty. This implies we can always retrieve the correct data from lower-level
-storage structures (L2/3 Cache, memory). Therefore, the ICache can automatically
-recover from errors by reissuing miss requests to the L2 Cache.
-
-Implementing the refetch functionality itself only requires reusing the existing
-miss fetch path, following the request path of MainPipe -> MissUnit -> MSHR
---tilelink-> L2 Cache. When MissUnit refills data to SRAM, it naturally
-calculates and stores new check codes, so after refetching, it returns to an
-error-free state without additional processing.
-
-The pseudo-code illustrating the behavioral differences between June-November
-and subsequent code is as follows:
-
-```diff
-- exception = itlb_exception || pmp_exception || ecc_error
-+ exception = itlb_exception || pmp_exception
-
-- should_fetch = !hit && !exception
-+ should_fetch = (!hit || ecc_error) && !exception
-```
+重取复用现有的 miss 路径：MainPipe → MissUnit → MSHR → L2 Cache。MissUnit 重填 SRAM
+时会重新计算并存储校验码；在下级返回无错误数据且本地没有持续故障时，重填可恢复对应缓存内容。
 
 Note: To avoid multi-hit (i.e., multiple ways in the same set having the same
 ptag) after refetch, the valid bits of the corresponding positions in metaArray
@@ -484,11 +438,11 @@ Currently, the ICache supports:
 - Inject into MetaArray or DataArray
 - Injection fails when ECC verification itself is not enabled
 
-The software injection process is illustrated as follows:
+软件注入流程示意如下。示例假定地址恒等映射，因此同一地址可同时作为执行地址和 `ecciaddr`
+的物理地址；非恒等映射环境需要分别保存目标虚拟地址和物理地址。
 
 ```asm
 inject_target:
-  # maybe do something
   ret
 
 test:
@@ -496,24 +450,33 @@ test:
   la t1, inject_target  # 载入注入目标地址
   jalr ra, 0(t1)        # 跳转到注入目标以保证其加载到 ICache
   sd t1, 8(t0)          # 向 CSR 写入注入目标地址
-  la t2, ($TARGET << 2 | 1 << 1 | 1 << 0)  # 设置注入目标、注入使能、校验使能
-  sd t1, 0(t0)          # 向 CSR 写入注入请求
+  li t2, ($TARGET << 2 | 1 << 1 | 1 << 0)  # 设置注入目标、注入使能、校验使能
+  sd t2, 0(t0)          # 向 CSR 写入注入请求
+  fence iorw, iorw      # 确保注入配置对后续读取可见
 loop:
-  ld t1, 0(t0)          # 读取 CSR
-  andi t1, t1, (0b11 << (4+1)) # 读取注入状态
-  beqz t1, loop         # 如果注入未完成，继续等待
+  ld t3, 0(t0)          # 保存完整快照；终态读取后硬件会清零
+  srli t4, t3, 4
+  andi t4, t4, 7        # istatus = (t3 >> 4) & 7
+  li t5, 2
+  beq t4, t5, done      # 注入完成
+  li t5, 7
+  beq t4, t5, error     # 注入失败
+  j loop
 
-  addi t1, t1, -1
-  bnez t1, error        # 如果注入失败，跳转到错误处理
-
-  jalr ra, 0(t1)        # 注入成功，跳转到注入目标地址以触发错误
+done:
+  jalr ra, 0(t1)        # 使用保留的目标地址触发错误检查
   j    finish           # 结束
 
 error:
-  # handle error
+  srli t5, t3, 7        # 从同一次快照读取 ierror
+  andi t5, t5, 7
+  # 根据 ierror 处理失败
 finish:
   # finish
 ```
+
+`eccctrl.istatus` 为 2 时表示注入完成，为 7 时表示失败；这两个终态在被读取后清零，因此应使用同一次读取的快照同时判断 `istatus`
+和 `ierror`。目标代码加载后仍可能被替换，所以注入可能以“目标地址未命中”失败。
 
 We have written a test case, see [this
 repository](https://github.com/OpenXiangShan/nexus-am/pull/48), which tests the

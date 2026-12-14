@@ -17,8 +17,8 @@ IFU。
 1. 更新 replacer，向 replacer 发送 touch 请求。
 2. PMP 检查，发送 PMP 请求，在当拍收到响应，将结果寄存到下一流水级进行处理。
    - 需要指出，IPrefetchPipe s1 流水级也会进行 PMP 检查，和此处的检查实际上是完全一样的，分别检查只是为了优化时序（避免
-     `ITLB(reg) -> ITLB.resp -> PMP.req -> PMP.resp -> WayLookup.write -> bypass
-     -> WayLookup.read -> MainPipe s1(reg)` 的超长组合逻辑路径）
+     `ITLB(reg) -> ITLB.resp -> PMP.req -> PMP.resp -> WayLookup.write -> bypass -> WayLookup.read -> MainPipe s1(reg)`
+     的超长组合逻辑路径）
 3. 接收 DataArray 返回的 data 和 code 并寄存，同时监听 MSHR 的响应，当 DataArray 和 MSHR
    的响应同时有效时，后者的优先级更高。
 

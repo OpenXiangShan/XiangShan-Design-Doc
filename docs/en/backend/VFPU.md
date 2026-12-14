@@ -253,12 +253,12 @@ floating-point addition algorithm is shown in the table.
 
 Table: Optimized Dual-Path Floating-Point Addition Algorithm
 
-|                     $d≤1$ and equivalent subtraction                      |       $d>1$ or equivalent addition        |
-| :-----------------------------------------------------------------------: | :---------------------------------------: |
-|                         Preprocessing + Exchange                          | Normalized Instruction Subtraction + Swap |
-| Significant Digit Addition Conversion | Rounding | Leading Zero Detection |                 Alignment                 |
-|                               Normalization                               |      Significand addition | Rounding      |
-|                                Select path                                |                Select path                |
+|                      $d≤1$ and equivalent subtraction                       |       $d>1$ or equivalent addition        |
+| :-------------------------------------------------------------------------: | :---------------------------------------: |
+|                          Preprocessing + Exchange                           | Normalized Instruction Subtraction + Swap |
+| Significant Digit Addition Conversion \| Rounding \| Leading Zero Detection |                 Alignment                 |
+|                                Normalization                                |     Significand addition \| Rounding      |
+|                                 Select path                                 |                Select path                |
 
 In the IEEE round-to-nearest ($RTN$) mode, computing $A+B$ and $A+B+1$ suffices
 to address all normalization possibilities (additional computation of $A+B+2$ is
@@ -667,11 +667,10 @@ modified Booth encoding is typically used in circuit design to effectively
 reduce the number of partial products.
 
 $$ \begin{split} B &= 2^{n-1}B_{n-1} + 2^{n-2}B_{n-2} + \ldots + 2B_1 + B_0 +
-B_{-1} \\
-&= 2^{n-1}B_{n-1} + 2^{n-2}B_{n-2} + 2^{n-2}B_{n-2} - 2^{n-2}B_{n-2} + \ldots +
-2B_1 + 2B_1 - 2B_1 + B_0 + B_0 - B_0 + B_{-1} \\
-&= 2^{n-1}(B_{n-1}+B_{n-2}) + 2^{n-2}(-B_{n-2} + B_{n-3}) + \ldots + 2(-B_1 +
-B_0) + (-B_0 + B_{-1}) \end{split} $$
+B_{-1} \\ &= 2^{n-1}B_{n-1} + 2^{n-2}B_{n-2} + 2^{n-2}B_{n-2} - 2^{n-2}B_{n-2} +
+\ldots + 2B_1 + 2B_1 - 2B_1 + B_0 + B_0 - B_0 + B_{-1} \\ &=
+2^{n-1}(B_{n-1}+B_{n-2}) + 2^{n-2}(-B_{n-2} + B_{n-3}) + \ldots + 2(-B_1 + B_0)
++ (-B_0 + B_{-1}) \end{split} $$
 
 Perform an equivalent transformation again, but this time with additional
 constraints on $n$. Assuming $n$ is odd, a zero is still appended at the end,
@@ -680,14 +679,11 @@ highest bit, making the total length $n+2$. This is done to facilitate
 subsequent derivations.
 
 $$ \begin{split} B &= 2^nB_n + 2^{n-1}B_{n-1} + 2^{n-2}B_{n-2} + \ldots + 2B_1 +
-B_0 + B_{-1} \\
-&= -2 × 2^{n-1}B_n + 2^{n-1}B_{n-1} + 2^{n-2}B_{n-2} + 2^{n-2}B_{n-2} -
-2^{n-2}B_{n-2} + \ldots \\
-&\quad + 2^3B_3 + 2^3B_3 - 2^3B_3 + 2^2B_2 + 2B_1 + 2B_1 - 2B_1 + B_0 + B_{-1}
-\\
-&= 2^{n-1}(-2B_n + B_{n-1} + B_{n-2}) + 2^{n-2}(-2B_{n-1} + B_{n-2} + B_{n-3}) +
-\ldots \\
-&\quad + 2^2(-2B_3 + B_2 + B_1) + (-2B_1 + B_0 + B_{-1}) \end{split} $$
+B_0 + B_{-1} \\ &= -2 × 2^{n-1}B_n + 2^{n-1}B_{n-1} + 2^{n-2}B_{n-2} +
+2^{n-2}B_{n-2} - 2^{n-2}B_{n-2} + \ldots \\ &\quad + 2^3B_3 + 2^3B_3 - 2^3B_3 +
+2^2B_2 + 2B_1 + 2B_1 - 2B_1 + B_0 + B_{-1} \\ &= 2^{n-1}(-2B_n + B_{n-1} +
+B_{n-2}) + 2^{n-2}(-2B_{n-1} + B_{n-2} + B_{n-3}) + \ldots \\ &\quad + 2^2(-2B_3
++ B_2 + B_1) + (-2B_1 + B_0 + B_{-1}) \end{split} $$
 
 After equivalent transformation, it can be observed that the number of terms in
 the polynomial expression becomes $(n+1)/2$ (when $n$ is odd). If $n$ is even, a

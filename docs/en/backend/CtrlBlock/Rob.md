@@ -159,7 +159,7 @@ committed, waiting for all modules to complete the walk and return to s_idle.
 The state machine transition code is as follows.
 
 ```
-  /**
+/**
    * state changes
    * (1) redirect: switch to s_walk
    * (2) walk: when walking comes to the end, switch to s_idle

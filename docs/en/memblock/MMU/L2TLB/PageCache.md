@@ -259,12 +259,10 @@ HPTW will not be refilled into the Page Cache.
 
 ### Supports ECC verification
 
-Page Cache supports ECC verification. When accessing L0 or L1 entries, an ECC
-check is performed simultaneously. If the ECC check reports an error, it does
-not raise an exception but instead sends a miss signal for that request to the
-L2 TLB. At the same time, the Page Cache flushes the entry with the ECC error
-and re-sends a PTW request. The remaining behavior is the same as when a Page
-Cache miss occurs. The ECC check uses the SECDED strategy.
+Page Cache 的 l0/l1 SRAM 项支持可选 SECDED 校验，但 `enablePTWECC` 默认关闭，关闭时不会实例化相应 ECC
+字段。开启后，访问这些项时会同时进行 ECC 检查；如果检查报错，不会直接产生同步异常，而是向 L2 TLB 返回 miss、失效对应 set 的全部
+way，并重新发送 PTW 请求。后续 Page Walk 中的其他访问异常仍按原流程处理。整体报告关系见[ECC、总线错误与
+RNMI](../../../ras.md)。
 
 ### Supports SFENCE flush
 
@@ -356,5 +354,3 @@ The Page Cache interacts with other modules in the L2 TLB using a valid-ready
 handshake mechanism. The signals involved are relatively trivial, and there are
 no particularly noteworthy timing relationships, so they will not be elaborated
 further.
-
-

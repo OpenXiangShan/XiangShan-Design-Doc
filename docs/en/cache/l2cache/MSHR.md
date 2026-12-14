@@ -46,7 +46,7 @@ on the MSHR state machine entries, refer to [@sec:mshr-state-machine] [State
 Machine](#sec:mshr-state-machine).
 
 
-## State Machine {#sec:mshr-state-machine}
+## 状态机 {#sec:mshr-state-machine}
 
 State machine entries are primarily divided into two categories:
 
@@ -510,7 +510,7 @@ before a CompAck message can be sent downstream:
 
 - ```s_rcompack``` is completed or not marked as incomplete
 
-## Snoop processing {#sec:mshr-snoop-details}
+## Snoop 处理 {#sec:mshr-snoop-details}
 
 ### Non-nested Snoop
 

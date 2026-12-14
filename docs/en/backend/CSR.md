@@ -1,10 +1,5 @@
 # CSR
 
-- Version: V2R2
-- Status: OK
-- Date: 2025/01/20
-- commit：[xxx](https://github.com/OpenXiangShan/XiangShan/tree/xxx)
-
 ## Glossary of Terms
 
 Table: Terminology Explanation
@@ -213,16 +208,20 @@ which is a read-write register defined in HS-mode.
 
 Table: Definition of smblockctl
 
-| Field name                       | Field position | Initial value | Description                                                                                   |
-| -------------------------------- | -------------- | ------------- | --------------------------------------------------------------------------------------------- |
-| SBUFFER_THRESHOLD                | [3:0]          | 7             | Controls the flush threshold of the sbuffer                                                   |
-| LDLD_VIO_CHECK_ENABLE            | 4              | 1             | Controls whether to enable ld-ld violation checking, setting 1 means enabled                  |
-| SOFT_PREFETCH_ENABLE             | 5              | 1             | Controls whether soft prefetch is enabled. Setting to 1 enables it.                           |
-| CACHE_ERROR_ENABLE               | 6              | 1             | Controls whether to report ECC errors occurring in the cache. Setting to 1 enables reporting. |
-| UNCACHE_WRITE_OUTSTANDING_ENABLE | 7              | 0             | Controls whether uncache outstanding accesses are supported. Set to 1 to enable.              |
-| HD_MISALIGN_ST_ENABLE            | 8              | 1             | Controls whether hardware-unaligned store is enabled.                                         |
-| HD_MISALIGN_LD_ENABLE            | 9              | 1             | Control whether hardware-unaligned load is enabled                                            |
-|                                  | [63:10]        | 0             | Reserved                                                                                      |
+| Field name                       | Field position | Initial value | Description                                                                      |
+| -------------------------------- | -------------- | ------------- | -------------------------------------------------------------------------------- |
+| SBUFFER_THRESHOLD                | [3:0]          | 7             | Controls the flush threshold of the sbuffer                                      |
+| LDLD_VIO_CHECK_ENABLE            | 4              | 1             | Controls whether to enable ld-ld violation checking, setting 1 means enabled     |
+| SOFT_PREFETCH_ENABLE             | 5              | 1             | Controls whether soft prefetch is enabled. Setting to 1 enables it.              |
+| CACHE_ERROR_ENABLE               | 6              | 1             | DCache/Uncache 错误报告及部分执行单元错误处理使能，设 1 开启                                          |
+| UNCACHE_WRITE_OUTSTANDING_ENABLE | 7              | 0             | Controls whether uncache outstanding accesses are supported. Set to 1 to enable. |
+| HD_MISALIGN_ST_ENABLE            | 8              | 1             | Controls whether hardware-unaligned store is enabled.                            |
+| HD_MISALIGN_LD_ENABLE            | 9              | 1             | Control whether hardware-unaligned load is enabled                               |
+|                                  | [63:10]        | 0             | Reserved                                                                         |
+
+`CACHE_ERROR_ENABLE` 当前控制 DCache/Uncache 到 BEU 的错误报告，也用于可选精确 Load
+错误和部分原子操作的错误处理。它并非全部缓存 ECC 的总开关：ICache 检查由 `eccctrl.enable` 控制，L2 检查由编译配置控制，BEU
+本地/全局中断掩码及 `mnstatus.NMIE` 分别控制后续中断。
 
 ### srnctl
 

@@ -4,32 +4,31 @@ Currently, CtrlUnit mainly handles ECC check enable/error injection functions
 
 ## mmio-mapped CSR
 
-CtrlUnit implements a set of mmio-mapped CSRs connected to the tilelink bus,
-with the address configurable via parameter `cacheCtrlAddressOpt`, defaulting to
-`0x38022080`. The total size is 128B.
+CtrlUnit 内实现了一组 MMIO 映射的 CSR，连接在 TileLink 总线上。地址由
+`SoCParameters.ICacheCtrlRange` 配置，默认基址为 `0x38022080`，总大小为
+128B；`SoCParameters.EnableICacheCtrl` 控制是否实例化。
 
-When parameter `cacheCtrlAddressOpt` is `None`, CtrlUnit **will not be
-instantiated**. In this case, ECC check enable**is enabled by default**, and
-software cannot disable it; software cannot control error injection.
+当 `SoCParameters.EnableICacheCtrl=false` 时，CtrlUnit **不会实例化**。此时 ECC
+校验使能**默认开启**，软件不可控制关闭，也不可控制错误注入。
 
 Currently implemented CSRs are as follows:
 
 ```plain
-              64     10        7         4         2        1        0
+64     10        7         4         2        1        0
 0x00 eccctrl   | WARL | ierror | istatus | itarget | inject | enable |
 
               64 PAddrBits-1               0
 0x08 ecciaddr  | WARL |       paddr        |
 ```
 
-| CSR      | field   | desp                                                                                     |
-| -------- | ------- | ---------------------------------------------------------------------------------------- |
-| eccctrl  | enable  | ECC error check enable, originally `sfetchctl(0)`                                        |
-| eccctrl  | inject  | ECC error injection enabled, write 1 to start injection, read always 0                   |
-| eccctrl  | itarget | ECC error injection target, see table below                                              |
-| eccctrl  | istatus | ECC error injection status (read-only), see table below                                  |
-| eccctrl  | ierror  | ECC error reason (read-only), valid only when `eccctrl.istatus===error`, see table below |
-| ecciaddr | paddr   | ECC error injection physical address                                                     |
+| CSR      | field   | desp                                                                   |
+| -------- | ------- | ---------------------------------------------------------------------- |
+| eccctrl  | enable  | ECC error check enable, originally `sfetchctl(0)`                      |
+| eccctrl  | inject  | ECC error injection enabled, write 1 to start injection, read always 0 |
+| eccctrl  | itarget | ECC error injection target, see table below                            |
+| eccctrl  | istatus | ECC 错误注入状态（只读），见后表                                                     |
+| eccctrl  | ierror  | ECC 错误原因（只读），仅在 `eccctrl.istatus === error` 时有效，见后表                    |
+| ecciaddr | paddr   | ECC error injection physical address                                   |
 
 `eccctrl.itarget`:
 
@@ -57,6 +56,9 @@ Currently implemented CSRs are as follows:
 | 1     | Inject target SRAM invalid (i.e. `eccctrl.itarget==rsvd`)                     |
 | 2     | The target address for injection (i.e. `ecciaddr.paddr`) is not in the ICache |
 | 3-7   | rsvd                                                                          |
+
+读取 `eccctrl` 时会返回当前字段快照。如果 `istatus` 为 `injected` 或 `error`，该次读取会将 `istatus` 和
+`ierror` 清零，因此软件必须从同一次读取结果中同时解析状态和失败原因。
 
 ## Error Check Enable
 

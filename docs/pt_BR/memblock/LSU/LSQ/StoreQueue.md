@@ -223,6 +223,7 @@ StoreQueue采用提前提交的方式
 
     * 之前的指令没有NonCacheable指令，如果是第一条指令，自身不能是Noncacheable指令
 
+
   * 否则，需要满足
 
     * 指令已分配和提交。
