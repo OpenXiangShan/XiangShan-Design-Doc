@@ -37,8 +37,8 @@ $(\text{nWayLookupSize}*2-1)* \text{GPAddrBits} -
 WayLookup, if a gpf occurs and no existing gpf is present in WayLookup, the
 gpf/gpaddr is written to the `gpf_entry` register, and `gpfPtr` is set to the
 current `writePtr.` When MainPipe reads from WayLookup, if bypassing, it
-directly dequeues the prefetch-enqueued data; otherwise, if `readPtr ===
-gpfPtr`, it reads gpf_entry; otherwise, it reads all zeros. Note:
+directly dequeues the prefetch-enqueued data; otherwise, if
+`readPtr === gpfPtr`, it reads gpf_entry; otherwise, it reads all zeros. Note:
 
 1. For dual-line requests, only one `gpaddr` needs to be stored (if the first
    line triggers a gpf, the second line is already on the wrong path and need

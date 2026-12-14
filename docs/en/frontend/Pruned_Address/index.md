@@ -43,8 +43,8 @@ The design goal of `PrunedAddr` is to make its usage as similar as possible to
 In areas where it differs from `UInt`, it can be analogized to `Reg` or `Wire`.
 Specific usage guidelines are as follows:
 
-- Use `PrunedAddrInit` to convert from `UInt` to `PrunedAddr`, e.g., `val addr1
-  = PrunedAddrInit(addr2)`, where `addr2` is of type `UInt`
+- Use `PrunedAddrInit` to convert from `UInt` to `PrunedAddr`, e.g.,
+  `val addr1 = PrunedAddrInit(addr2)`, where `addr2` is of type `UInt`
 - Use `toUInt` to convert from `PrunedAddr` to `UInt`, e.g., `addr.toUInt`.
 - The method `def +(offset: UInt)` should only be used when `offset` is an
   immediate. For other cases, `def +(offset: PrunedAddr)` should be used. If

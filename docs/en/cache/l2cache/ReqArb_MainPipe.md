@@ -1,4 +1,4 @@
-# Request Arbiter and Main Pipeline {#sec:reqarb-mainpipe}
+# 请求仲裁器与主流水线 {#sec:reqarb-mainpipe}
 
 The request arbiter and memory access pipeline form the overall five-stage
 pipeline of CoupledL2, referred to in order as the first stage ```s1```, the

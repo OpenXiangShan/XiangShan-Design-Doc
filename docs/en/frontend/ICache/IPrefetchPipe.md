@@ -58,7 +58,7 @@ performed when no exceptions exist. Since the same prediction block may
 correspond to two cachelines, the requests are sequentially sent to the MissUnit
 via the Arbiter.
 
-## Hit information update {#sec:IPrefetchPipe-hit-update}
+## 命中信息的更新 {#sec:IPrefetchPipe-hit-update}
 
 After obtaining the hit information in the S1 pipeline stage, it takes two
 stages before the hit information is actually used in the MainPipe: the stage

@@ -2,12 +2,9 @@
 
 ## Functional Description
 
-The CtrlUnit is used to control ECC error injection in the DCache. Each core's
-L1 DCache is configured with a memory-mapped register-controlled controller, and
-each hardware unit supporting ECC is assigned a Control Bank. The configuration
-registers in the CtrlUnit are accessed via MMIO load/store instructions. Once
-the registers are configured, the L1 DCache will trigger an ECC error on the
-first read operation (e.g., a load instruction or MainPipe access).
+CtrlUnit 用于控制 DCache 的 ECC 错误注入。每个核的 L1 DCache 配置一个 MMIO 寄存器控制器，每个支持 ECC
+的硬件单元设置一个 Control Bank。软件通过 MMIO 访存指令读写配置寄存器。配置完成后，L1 DCache 会在后续读访问（例如 Load 或
+MainPipe）中触发注入的错误。具体支持范围和限制见[ECC、总线错误与 RNMI](../../ras.md)。
 
 ### Feature 1: Address Space
 
@@ -70,9 +67,7 @@ first read operation (e.g., a load instruction or MainPipe access).
 
 ### Feature 3: Bus Error Unit Controller
 
-* ECC errors from the DCache are uniformly sent to the Bus Error Unit controller
-  for processing. The Bus Error Unit controller stores the following
-  information:
+* DCache 检测到的本地 ECC 错误在满足报告条件时发送到 Bus Error Unit 控制器处理。Bus Error Unit 控制器保存的信息有：
 
   Table: Information stored by the Bus Error Unit
 
@@ -80,10 +75,20 @@ first read operation (e.g., a load instruction or MainPipe access).
   | ---------------- | ----------------------------------- | ------------- | ---------- |
   | cause            | Cause of the error event            | 0             | 0x38010000 |
   | value            | Physical address of the error event | Undefined     | 0x38010008 |
-  | enable           | Event valid mask                    | 1             | 0x38010010 |
+  | enable           | 事件捕获有效掩码                            | 0xF           | 0x38010010 |
   | global_interrupt | Global interrupt enable mask        | 0             | 0x38010018 |
   | accrued          | Accumulated Event Mask              | 0             | 0x38010020 |
   | local_interrupt  | Hart local interrupt enable mask    | 0             | 0x38010028 |
+
+  `enable` 只控制事件是否有资格更新 `cause` 和 `value`，不直接控制 `accrued` 的更新或中断输出。当前四个事件源依次为
+  I_ECC、D_ECC、U_ECC 和 L2_ECC，因此其复位值均为 1 时，寄存器低四位为 `0xF`。本地中断条件为
+  `(accrued & local_interrupt) != 0`，全局中断条件为
+  `(accrued & global_interrupt) != 0`；两种中断掩码复位值均为 0。事件被记录后是否产生 NMI，还取决于对应的掩码和
+  `mnstatus.NMIE`。
+
+  `cause` 和 `value` 只保存一份记录，而 `accrued` 按事件源累积。当前 I_ECC 的事件编号也是 0，且硬件仅在
+  `cause == 0` 时接受新的记录，因此 `cause == 0` 不能独立表示没有错误；软件应同时检查 `accrued`。`accrued`
+  按普通读写寄存器访问。
 
   * Address space
 
@@ -94,6 +99,8 @@ first read operation (e.g., a load instruction or MainPipe access).
     * ICache ECC Error
 
     * DCache Ecc Error
+
+    * Uncache Ecc Error（U_ECC，报告 Uncache Store 返回的 denied/corrupt）
 
     * L2Cache Ecc Error
 
@@ -111,7 +118,8 @@ first read operation (e.g., a load instruction or MainPipe access).
 
 * Report error
 
-  * Tag ECC error: An ECC error is determined as long as it occurs in any path.
+  * Tag ECC 错误：在需要 Tag 的访问路径中，只要参与判断的 way 出现 ECC 错误，就认为该请求发生 Tag ECC
+    错误；实际报告还受操作类型限制。
 
     Table: Tag ECC Error and Tag Hit Relationship
 
@@ -129,18 +137,18 @@ first read operation (e.g., a load instruction or MainPipe access).
     * Data ECC Error: If a hit line has an ECC error, it is considered an ECC
       error. If there is no hit, it is not handled.
 
-    * If an instruction access triggers an ECC error, it is considered a
-      Hardware error and an exception is reported.
+    * 本地 ECC 错误是否生成精确同步异常取决于访问路径。对于普通 Load，`EnableAccurateLoadError` 默认关闭，此时本地
+      ECC 主要通过 BEU 报告；开启并满足 `cache_error_enable` 等条件后才使用延迟错误形成 Hardware
+      Error。来自下级总线的 denied/corrupt 使用独立路径，不受该参数控制。
 
-    * Any triggered error must send error information to the BEU. When hardware
-      detects an error, it reports to the BEU, triggering an NMI external
-      interrupt.
+    * 有效的本地 ECC 错误需要向 BEU 发送错误信息，但部分非 miss Store 和非 LR Atomic 路径会抑制 MainPipe
+      的报告。错误事件被 BEU 记录后，还须满足本地中断掩码和 RNMI 接收条件才可能产生 NMI。
 
 * Regular memory access instruction
 
-  * For regular memory access instructions such as Load, execution will only
-    trigger tag or data ECC errors, which are reported to the BEU along with a
-    Hardware Error (19).
+  * 对于普通 Load，本地 Tag/Data ECC 错误会发送到 BEU。精确的 Hardware Error（19）路径受
+    `EnableAccurateLoadError` 控制，且当前默认关闭。下级 TL denied 产生 Load Access Fault（5），仅
+    corrupt 产生 Hardware Error（19）。
 
 * Probe/Snoop
 
@@ -174,15 +182,18 @@ first read operation (e.g., a load instruction or MainPipe access).
     * If a data ECC error occurs, the data is written directly without reporting
       the error to L2.
 
+    * 当前 StorePipe 地址试探路径的 `error` 和响应中的 `tag_error` 固定为 0。非 miss Store 进入
+      MainPipe 时也会抑制该次本地错误报告。
+
 * Atomics
 
-  * For Atomic operations, exceptions are reported, but errors are not forwarded
-    to L2.
+  * 对于 Atomic，下级 TL denied 按操作类型产生 Load/Store Access Fault，仅 corrupt 产生 Hardware
+    Error。MainPipe 的本地 ECC 位于独立错误字段，当前 AtomicsUnit 不直接消费该字段，不能将本地 ECC 与下级 TL
+    错误统一描述。
 
 * Multiple Error Selection
 
-  * If multiple errors occur simultaneously, the priority order is ldu0 > ldu1 >
-    ldu2 > MainPipe
+  * 如果同时出现多个错误，当前汇聚优先级为 MainPipe > ldu0 > ldu1 > ldu2；硬件选择一条错误信息送往 BEU。
 
 \newpage
 ## Overall Block Diagram

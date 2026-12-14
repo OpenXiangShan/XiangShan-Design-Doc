@@ -282,6 +282,7 @@ exceptions occur on both ports, only one unaligned dequeue is allowed.
     * The previous instruction was not a NonCacheable instruction. If it is the
       first instruction, it cannot itself be a Noncacheable instruction.
 
+
   * Otherwise, the following conditions must be met
 
     * Instructions have been allocated and committed.

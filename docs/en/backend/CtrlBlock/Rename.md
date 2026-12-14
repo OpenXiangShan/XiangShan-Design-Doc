@@ -61,7 +61,7 @@ instructions are canceled due to exceptions or mispredicted branch instructions.
   dispatch recv is valid.
 - With snapshot: enqdata, allowing snapshot generation.
 
-## Allocating integer physical registers {#sec:alloc-int-prf}
+## 分配整数物理寄存器 {#sec:alloc-int-prf}
 
 Upon receiving valid integer instruction decoding information from the Decode
 module, the Rename module determines whether a new integer physical register
@@ -73,7 +73,7 @@ no request is sent. Additionally, the Rename module supports integer Move
 instruction elimination. If a decoded instruction is identified as an integer
 Move instruction, no new integer physical register is allocated.
 
-## Allocating floating-point or vector physical registers {#sec:alloc-fp-vec-prf}
+## 分配浮点或向量物理寄存器 {#sec:alloc-fp-vec-prf}
 
 Upon receiving valid vector floating-point instruction decode information from
 the Decode module, the Rename module determines whether to allocate new vector
@@ -105,7 +105,7 @@ register to the Dispatch module via `io_out_[0-5]_bits_pdest`. As an exception,
 if the instruction is an integer Move instruction, its `pdest` should be set to
 its `psrc`.
 
-## Integer Instruction Commit {#sec:commit-int-inst}
+## 整数指令提交 {#sec:commit-int-inst}
 
 When integer instructions commit, Rename sends free signals to intFreeList based
 on io_int_need_free_[0-5] and io_int_old_pdest_[0-5] from RenameTableWrapper,
@@ -114,7 +114,7 @@ io_int_need_free_[0-5] is high, the integer physical register in
 io_int_old_pdest_[0-5] must be freed. Rename also forwards commit signals from
 RAB to intFreeList for maintaining architectural state rename pointers.
 
-## Commit of Floating-Point or Vector Instructions {#sec:commit-fp-vec-inst}
+## 浮点或向量指令提交 {#sec:commit-fp-vec-inst}
 
 After receiving floating-point instruction commit information from the RAB,
 Rename combines this with commit information from `RenameTableWrapper` to send
@@ -135,7 +135,7 @@ physical register allocation and resets the allocation pointer to the
 architectural state or a snapshot state. Additionally, the Rename module stops
 sending write request signals to the RenameTable.
 
-## Re-rename {#sec:rename-re-rename}
+## 重新重命名 {#sec:rename-re-rename}
 
 One cycle after the redirect signal is received, the Rename module enters the
 re-renaming process. The re-renaming signal is passed to Rename from the RAB via
@@ -175,7 +175,7 @@ In the cycle when a redirect occurs, the module resets robIdxHead to the
 redirected robIdx. In the next cycle, it decides whether to increment robIdxHead
 based on the value of io_redirect_bits_level.
 
-## Determining rename snapshot generation {#sec:decide-snpt-gen}
+## 决定重命名快照的生成 {#sec:decide-snpt-gen}
 
 The Rename module is also responsible for deciding whether to generate rename
 snapshots. Rename snapshots aim to reduce the time required for re-renaming
@@ -327,7 +327,7 @@ RenameTableWrapper's write operations are prioritized. Higher-numbered write
 channels have higher priority, meaning if two channels write to the same
 address, the result from the higher-numbered channel prevails.
 
-## Writing architectural rename table during commit phase {#sec:w-arch-rat}
+## 提交阶段写体系结构重命名表 {#sec:w-arch-rat}
 
 The RenameTableWrapper updates the architectural rename table by monitoring
 commit information from RAB. When the io_rabCommits_isCommit signal is high in a
@@ -423,7 +423,7 @@ high, io_rabCommits_info_0_rfWen is low, and io_rabCommits_info_0_fpWen is high,
 so commit interface 0 writes 92 to address 18 in the floating-point
 architectural rename table.
 
-# RenameTable supporting move elimination {#sec:me-rat}
+# 支持 move 消除的 RenameTable {#sec:me-rat}
 
 The `RenameTable` supporting move elimination is used for integer register
 renaming. The module, named ``RenameTable``, maintains the mapping between
@@ -574,8 +574,8 @@ entered the re-renaming phase. At time 1, since `io_snpt_useSnpt` is low,
 `headPtr` is restored to the value of `archHeadPtr`. This restoration is not
 immediate; instead, at time 2, the count of high `io_walkReq_*` signals (2) is
 added to obtain `headPtrAllocate` (5), which is written to `headPtr` at time 3.
-Subsequently, while `io_walk` is high, `headPtrAllocate` is set to `headPtr +
-PopCount(io_walkReq_*)` and written to `headPtr` in the next cycle.
+Subsequently, while `io_walk` is high, `headPtrAllocate` is set to
+`headPtr + PopCount(io_walkReq_*)` and written to `headPtr` in the next cycle.
 
 The rename recovery process aims to eliminate rename states on mispredicted
 execution paths. This is achieved by first restoring headPtr to the

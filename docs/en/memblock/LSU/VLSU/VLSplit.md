@@ -151,7 +151,7 @@ flag high.
 relevant entries in VLSplitBuffer are flushed based on the redirection
 information.
 
-### Feature 3: Apply backpressure based on the Threshold signal from VLMergeBuffer {#sec:VLS-THRESHOLD}
+### 特性 3：根据 VLMergeBuffer 的 Threshold 信号进行反压 {#sec:VLS-THRESHOLD}
 
 Refer to [@sec:VLM-THRESHOLD] [Threshold Backpressure](VLMergeBuffer.md). When
 receiving from the VLMergeBuffer, the VLSplitPipeline will backpressure the

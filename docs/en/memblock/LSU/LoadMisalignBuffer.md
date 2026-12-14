@@ -28,13 +28,10 @@ VLMergeBuffer is blocked.
 
 ### Feature 1: Supports splitting memory accesses for misaligned Loads that cross 16-byte boundaries.
 
-Changes occur based on the already executed flow. The state machine transitions
-to the s_req state after the first flow writes back, then sends the second flow.
-If the first flow carries an exception when writing back to the
-LoadMisalignBuffer, it directly writes back the exception information to the
-backend without executing the second flow. Any writeback from either flow may
-trigger a replay for any reason, and the LoadMisalignBuffer chooses to resend
-that flow to the LoadUnit, regardless of the replay cause.
+根据已经执行完的 flow 进行不同的变化。转态机会在第一条 flow 写回后再进入 s_req 状态，发送第二条 flow。 如果第一次 flow
+携带异常写回至 LoadMisalignBuffer，则直接携带异常信息写回给后端，无需进行第二条 flow 的执行。 任意一条 flow
+写回时都有可能产生任意原因的 replay，LoadMisalignBuffer 选择重新发送该 flow 至 LoadUnit，无论是什么原因的
+replay。
 
 - lb instructions can never be unaligned.
 
@@ -69,7 +66,7 @@ non-Memory space is misaligned, it generates a LoadAddrMisalign exception.
 
 **Status Introduction**
 
-|            Status | Description                                                               |
+|            Status | 说明                                                                        |
 | ----------------: | ------------------------------------------------------------------------- |
 |            s_idle | Waiting for misaligned Load uop to enter                                  |
 |           s_split | Split misaligned Load                                                     |
@@ -82,18 +79,18 @@ non-Memory space is misaligned, it generates a LoadAddrMisalign exception.
 
 ## Main ports
 
-|                  | Direction | Description                                                                          |
+|                  | Direction | 说明                                                                                   |
 | ---------------: | --------- | ------------------------------------------------------------------------------------ |
 |         redirect | In        | Redirect port                                                                        |
 |              req | In        | Receive enqueue requests from LoadUnit                                               |
-|              rob | In        | Internally suspended                                                                 |
+|              rob | In        | 内部悬空                                                                                 |
 |     splitLoadReq | Out       | Memory access requests for split flows sent to LoadUnit                              |
 |    splitLoadResp | In        | Receives the memory response of the split flow written back by the LoadUnit          |
 |        writeBack | out       | Scalar misaligned write-back to the backend.                                         |
 |     vecWriteBack | Out       | Vector misaligned writeback to VLMergeBuffer                                         |
 |     loadOutValid | In        | The Load Unit has a Load instruction about to write back to the backend              |
 |  loadVecOutValid | In        | The Load Unit has Vector Load instructions that will write back to the VLMergeBuffer |
-|  overwriteExpBuf | Out       | Dangling                                                                             |
+|  overwriteExpBuf | Out       | 悬空                                                                                   |
 | loadMisalignFull | Out       | LoadMisalignBuffer full flag                                                         |
 
 
@@ -101,16 +98,16 @@ non-Memory space is misaligned, it generates a LoadAddrMisalign exception.
 
 The interface timing is relatively simple, described only in text.
 
-|                  | Description                                                                                                                   |
-| ---------------: | ----------------------------------------------------------------------------------------------------------------------------- |
-|         redirect | Has Valid status. Data is valid when Valid is asserted.                                                                       |
-|              req | Includes Valid and Ready signals. Data is valid when Valid && Ready.                                                          |
-|              rob | Internally suspended                                                                                                          |
-|     splitLoadReq | Includes Valid and Ready signals. Data is valid when Valid && Ready.                                                          |
-|    splitLoadResp | Has Valid status. Data is valid when Valid is asserted.                                                                       |
-|        writeBack | Includes Valid and Ready signals. Data is valid when Valid && Ready.                                                          |
-|     vecWriteBack | Includes Valid and Ready signals. Data is valid when Valid && Ready.                                                          |
-|     loadOutValid | No Valid signal; data is always considered valid, and responses are generated as soon as the corresponding signal is present. |
-|  loadVecOutValid | No Valid signal; data is always considered valid, and responses are generated as soon as the corresponding signal is present. |
-|  overwriteExpBuf | Dangling                                                                                                                      |
-| loadMisalignFull | No Valid signal; data is always considered valid, and responses are generated as soon as the corresponding signal is present. |
+|                  | 说明                                   |
+| ---------------: | ------------------------------------ |
+|         redirect | 具备 Valid。数据同 Valid 有效                |
+|              req | 具备 Valid、Ready。数据同 Valid && ready 有效 |
+|              rob | 内部悬空                                 |
+|     splitLoadReq | 具备 Valid、Ready。数据同 Valid && ready 有效 |
+|    splitLoadResp | 具备 Valid。数据同 Valid 有效                |
+|        writeBack | 具备 Valid、Ready。数据同 Valid && ready 有效 |
+|     vecWriteBack | 具备 Valid、Ready。数据同 Valid && ready 有效 |
+|     loadOutValid | 不具备 Valid，数据始终视为有效，对应信号产生即响应         |
+|  loadVecOutValid | 不具备 Valid，数据始终视为有效，对应信号产生即响应         |
+|  overwriteExpBuf | 悬空                                   |
+| loadMisalignFull | 不具备 Valid，数据始终视为有效，对应信号产生即响应         |
