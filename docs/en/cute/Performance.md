@@ -1,63 +1,63 @@
-# Performance Events and Debugging
+# Performance Events and Debugging {#sec:cute-performance}
 
-## Overall Design
+## Overall Design {#sec:cute-perf-design}
 
 CUTE combines TaskController task state and LocalMMU request state into `CutePerfToCoreIO` and sends it to the control-core HPM. The interface contains 9 backend events and 12 memory events, each 6 bits wide; the top level delays the entire event group by one cycle. The indices below identify positions in CUTE's local interface; the control core maps these inputs to HPM counters through event-selection logic.
 
 Task events record task occupancy, completion, and retirement; request events record external requests that handshake downstream of LocalMMU. One task may generate multiple requests, and multiple modules may be active in the same cycle. The control core commits a matrix instruction before delivering its command; CUTE completion and retirement events occur during subsequent asynchronous execution.
 
-## Backend Events
+## Backend Events {#sec:cute-perf-backend}
 
 Table: CUTE backendEvents {#tbl:cute-backend-events}
 
 | Local index | Source         | Counting semantics                                                                     |
 | ----------- | -------------- | -------------------------------------------------------------------------------------- |
-| 0           | `ownedWork`    | Cycles with a valid decoded FIFO head or nonempty issue window                         |
+| 0           | `ownedWork`    | Cycles with a valid command FIFO head or nonempty issue window                         |
 | 1           | `retire`       | Counts 1 when a window-head task retires                                               |
 | 2           | `compDone`     | Counts 1 when CDC finishes writeback and Compute completes overall                     |
-| 3           | `releaseDone`  | Counts 1 when Release issues and generates a synchronization register completion pulse |
+| 3 | `releaseDone` | One per Release return handshake |
 | 4           | `mteActive`    | Cycles when the Compute FU tracker is busy                                             |
 | 5           | `mmaNonfpDone` | Counts 1 when a non-floating-point Compute completes                                   |
 | 6           | `mmaFp16Done`  | Counts 1 when an FP16×FP16→FP32 Compute completes                                      |
 | 7           | `mmaBf16Done`  | Counts 1 when a BF16×BF16→FP32 Compute completes                                       |
 | 8           | `mmaTf32Done`  | Counts 1 when a TF32×TF32→FP32 Compute completes                                       |
 
-`mteActive` counts cycles with the Compute FU tracker busy, covering data-supply waits, active computation, and pipeline draining. `ownedWork` counts cycles with a valid decoded FIFO head or nonempty issue window, covering task waiting, execution, and waiting for retirement.
+`mteActive` counts cycles with the Compute FU tracker busy, covering data-supply waits, active computation, and pipeline draining. `ownedWork` counts cycles with a valid command FIFO head or nonempty issue window, covering task waiting, execution, and waiting for retirement.
 
-FP16 and TF32 are disabled in the default configuration, so their type events are zero. FP8 counts in `compDone` like other computation, but the type-specific events cover only non-floating-point, FP16, BF16, and TF32. FP8 completion counts therefore require compute-type trace records.
+The default configuration supports FP16, BF16 and TF32. `mmaNonfpDone` tests `!isfp` and excludes MXINT4 with FP32 accumulation. FP8 and block-scaled operations contribute to `compDone` and require task traces for a type breakdown.
 
-## Memory Events
+## Memory Events {#sec:cute-perf-memory}
 
 Table: CUTE memEvents {#tbl:cute-mem-events}
 
 | Local index | Source           | Counting semantics                                                                         |
 | ----------- | ---------------- | ------------------------------------------------------------------------------------------ |
-| 0           | `loadADone`      | Counts 1 when a physical AML task completes                                                |
-| 1           | `loadBDone`      | Counts 1 when a physical BML task completes                                                |
-| 2           | `loadCDone`      | Counts 1 when a physical CML load task completes                                           |
-| 3           | `storeDone`      | Counts 1 when CML store completes after receiving all required write ACKs                  |
-| 4           | `amlActive`      | Cycles when the AML FU tracker is busy                                                     |
-| 5           | `bmlActive`      | Cycles when the BML FU tracker is busy                                                     |
-| 6           | `cmlLoadActive`  | Cycles when the CML load FU tracker is busy                                                |
-| 7           | `cmlStoreActive` | Cycles when the CML store FU tracker is busy                                               |
+| 0 | `trLoader0Done` | TL0 completion |
+| 1 | `trLoader1Done` | TL1 completion |
+| 2 | `accLoader0Done` | AL0 completion |
+| 3 | `storeDone` | TS0, SS0 or AS0 completion |
+| 4 | `trLoader0Active` | TL0 busy cycles |
+| 5 | `trLoader1Active` | TL1 busy cycles |
+| 6 | `accLoader0Active` | AL0 busy cycles |
+| 7 | `accStorer0Active` | AS0 busy cycles |
 | 8           | `rdReq`          | Counts 1 if at least one LocalMMU downstream read request handshakes in the current cycle  |
 | 9           | `wrReq`          | Counts 1 if at least one LocalMMU downstream write request handshakes in the current cycle |
 | 10          | `rd32BReq`       | Sum of `popcount(RequestMask)>>5` over all read requests that handshake                    |
 | 11          | `wr32BReq`       | Sum of `popcount(RequestMask)>>5` over all write requests that handshake                   |
 
-AML completion covers ordinary A loads, transpose A, transpose B, and ZeroTr; CML load completion covers C loads and ZeroAcc. Completion events count physical execution resources; architectural instruction classes can be distinguished through task traces. Zeroing executes inside MatrixReg and generates the corresponding loader activity and completion events while leaving external request counts unchanged.
+Both TL0 and TL1 execute ordinary or transposed A/B loads and ZeroTr. AL0 also executes ZeroAcc. Zeroing generates only internal activity and completion events. SL0 and SL1 have no separate load completion events. `storeDone` covers all three store paths while `accStorer0Active` counts AS0 only. See [HPM](../backend/HPM.md) for core event names and order.
 
-`rdReq` and `wrReq` OR the channel handshake signals to count cycles with request handshakes; multiple channels handshaking in the same cycle still count as 1. The 32 B events sum masked byte counts across channels: each default full-mask 64 B request contributes 2, and multiple requests in the same cycle accumulate per request.
+`rdReq` and `wrReq` OR the channel handshakes to count cycles with requests. The 32 B events count each channel separately and sum the contributions. Each full-mask request contributes `D/32` (2 for the default D=64 B), including concurrent requests.
 
-## Request Counts and Bandwidth Statistics
+## Request Counts and Bandwidth Statistics {#sec:cute-perf-bandwidth}
 
 Over an observation interval, `32 × sum(rd32BReq)` and `32 × sum(wr32BReq)` give cumulative bytes according to request masks. Dividing by observed cycles yields average request bytes per cycle at this CUTE request interface; multiplying by the actual operating frequency gives the corresponding interface rate.
 
-The counting point is LocalMMU's downstream request interface, accumulating request bytes sent from CUTE to the cache. Response bytes, HBL2 hit or miss traffic, and DDR traffic require event counts from their corresponding interfaces. Default reads cover complete 64 B requests, including bytes in the final beat that are not written into MatrixReg; C store tail zero filling also counts as a complete write request.
+The counters observe outgoing LocalMMU requests, including unused bytes in a load tail and padding written by SS0. Measure HBL2 misses and DDR traffic separately. With independent clocks, events cross through a [delta queue](Integration.md). Specify the clock domain and sampling interval when deriving bandwidth.
 
 Compute, loaders, and external requests may be active in the same cycle, and their activity counts cover their respective execution stages. Tasks may stall after window entry on dependencies or resources, on FU data supply, array backpressure, blocked return buffers, or write acknowledgements. Issue, read-completion, and completion timestamps in task traces can separate these stages.
 
-## ChiselDB Task Events
+## ChiselDB Task Events {#sec:cute-perf-trace}
 
 TaskController defines four basic task tables to associate issue and completion events with the same task.
 
@@ -67,21 +67,19 @@ Table: CUTE ChiselDB task tables {#tbl:cute-chiseldb-tables}
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `CUTELoadEvent`    | `eventType`, register, row/column counts, transpose, A/B/C mask, `fifoIdx`, `slotId`, `seqId`; correlates allocation, issue, and physical loader completion |
 | `CUTEComputeEvent` | A/B/C numbers, M/N/K, type, `slotId`, `seqId`; distinguishes compute issue, A read completion, B read completion, and C write completion                    |
-| `CUTEStoreEvent`   | C number, row/column counts, transpose, `slotId`, `seqId`; correlates store issue with receipt of all ACKs                                                  |
+| `CUTEStoreEvent` | Register ID, `isAcc`, dimensions, transpose, `slotId` and `seqId` link store issue with completion |
 | `CUTEReleaseEvent` | Synchronization register number, `slotId`, `seqId`; correlates Release scheduling and completion                                                            |
 
 `slotId` is the window slot number, reused after retirement; `seqId` is a 16-bit sequence number that advances on task allocation and wraps on overflow. Task correlation uses time, sequence number, and task attributes together. `fifoIdx` advances separately for each task class and records order within that class; window age is determined by window-entry order.
 
 These tables are output through ChiselDB, with generation and recording controlled by simulation/debug configuration. Control-core HPM counters are driven by `CutePerfToCoreIO` events; the two provide task details and cumulative statistics, respectively.
 
-## Matrix Prefetch Observations
+## Matrix Prefetch Observations {#sec:cute-perf-prefetch}
 
-By default, `EnableMatrixPrefetch=false`, so matrix prefetch descriptors, control outputs, and request prefetch tags are not generated. When statically enabled, `CUTEMatrixPrefetchDesc`, separate `CUTECStoreDesc`, and Cute2TL `CUTEMemoryTrace` records can be generated.
+`EnableMatrixPrefetch=true` by default. With tracing enabled, `CUTEMatrixPrefetchDesc` records the load task ID, stream, base, stride, outer row count, inner beat count, valid bytes, group width and transpose flag. `CUTECStoreDesc` records ACC store descriptors separately and `CUTEMemoryTrace` records Cute2TL accesses.
 
-Load descriptors contain task ID, stream class, base address, outer stride, outer count, inner beat count, valid row bytes, group width, and transpose attributes; they correlate task access sequences and supply prefetch control information. The separate C store descriptor supports trace reconstruction; L2 matrix prefetcher training inputs come from the load path. TileLink requests carry prefetch tags, while debug trace tags remain in Cute2TL trace tables.
+`MatrixPrefetchTag` travels to the cache for training. `MatrixTraceTag` is used for tracing. See [Matrix-Guided Prefetching](../cache/l2cache/MatrixPrefetch.md) for default selection and demand cancellation.
 
-Matrix prefetching is enabled jointly by static CUTE and HBL2 configurations and generates subsequent requests using access shapes supported by descriptors.
+## Implementation References {#sec:cute-perf-sources}
 
-## Implementation References
-
-This section corresponds to [performance interface Bundles](https://github.com/OpenXiangShan/CUTE/blob/d27b93d61c359478f4202f8f42cbfe82c830912a/src/main/scala/Bundles.scala), [TaskController events](https://github.com/OpenXiangShan/CUTE/blob/d27b93d61c359478f4202f8f42cbfe82c830912a/src/main/scala/TaskController.scala), [LocalMMU request counters](https://github.com/OpenXiangShan/CUTE/blob/d27b93d61c359478f4202f8f42cbfe82c830912a/src/main/scala/LocalMMU.scala), [top-level event mapping](https://github.com/OpenXiangShan/CUTE/blob/d27b93d61c359478f4202f8f42cbfe82c830912a/src/main/scala/CUTETOP.scala), and [Cute2TL tracing](https://github.com/OpenXiangShan/CUTE/blob/d27b93d61c359478f4202f8f42cbfe82c830912a/src/main/scala/CUTE2YGJK.scala).
+This section corresponds to [performance interface Bundles](https://github.com/OpenXiangShan/CUTE/blob/36d1527f5ee490626b6a5043ae347f839518bf3e/src/main/scala/Bundles.scala), [TaskController events](https://github.com/OpenXiangShan/CUTE/blob/36d1527f5ee490626b6a5043ae347f839518bf3e/src/main/scala/TaskController.scala), [LocalMMU request counters](https://github.com/OpenXiangShan/CUTE/blob/36d1527f5ee490626b6a5043ae347f839518bf3e/src/main/scala/LocalMMU.scala), [top-level event mapping](https://github.com/OpenXiangShan/CUTE/blob/36d1527f5ee490626b6a5043ae347f839518bf3e/src/main/scala/CUTETOP.scala), and [Cute2TL tracing](https://github.com/OpenXiangShan/CUTE/blob/36d1527f5ee490626b6a5043ae347f839518bf3e/src/main/scala/CUTE2YGJK.scala).

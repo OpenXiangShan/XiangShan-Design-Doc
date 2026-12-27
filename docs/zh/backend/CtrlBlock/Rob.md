@@ -2,8 +2,8 @@
 
 - 版本：V2R2A
 - 状态：OK
-- 日期：2026/10/13
-- commit：[XSAI ee268923](https://github.com/OpenXiangShan/XSAI/tree/ee268923b7175d79a9d0183a0181a684ccec9487)
+- 日期：2026/12/27
+- commit：[XSAI 1476228a](https://github.com/OpenXiangShan/XSAI/tree/1476228a37152c09c0488fa3cd2c03008d3b5848)
 
 ## 术语说明
 
@@ -127,13 +127,13 @@ Msetcfg 写回时保存新的 raw 配置和 illegalInstr 结果。MCfgBuffer 从
 
 MMA、MLS、mzero、mrelease 的 amuCtrl 写回到 [AmuCtrlBuffer](./AMUCtrlBuffer.md)。该缓冲与 ROB 同步分配、提交和重定向；只有已写回且已正常提交的项才能发出请求。CUTE 背压可以在 ROB 退休之后继续保存请求，并通过缓冲容量反馈到 ROB 入队条件。
 
-ROB 提交后，控制请求每拍至多一个通过 XSCore 仲裁器。CUTE 接收请求后执行访存与计算，软件通过矩阵同步指令等待相应任务完成。
+AmuCtrlBuffer 从出队窗口中选出最老的有效请求，每拍最多发送一条。握手后该项可以按序回收。CUTE 的任务完成由其发射窗口跟踪，软件通过矩阵同步指令等待所需的存储操作完成。
 
 dirtyMs 在有效提交 lane 上取或，寄存后作为 dirty_ms 送 CSR。MLS 的 mcommit 和 pendingmls 向访存队列反馈控制核提交状态，CUTE 通过完成接口返回矩阵任务状态。
 
 ### 差分状态与提交停顿观察
 
-RAB 根据 newCommitSize 输出 diffCommits，更新包含 mx 映射的差分 RAT。矩阵差分接口分别提供 MCFG 状态、AMU 请求事件、同步事件和 CUTE store 事件，覆盖配置、请求发送与数据存储状态。
+RAB 根据 newCommitSize 输出 diffCommits，更新包含 mx 映射的差分 RAT。每核通过一路 AMU 控制事件记录向 CUTE 交付的请求。另一路 `DiffMsyncEvent` 从提交组中选出 msyncregreset、macquire 或 mfence，op 依次为 0、1、2，同拍至多一条。mrelease 通过 AMU 请求路径记录。
 
 ROB 的提交停顿计数排除 MMIO 和允许的 WFI 等待场景，mcorepwr 未设置控制该检查的字段。Palladium 环境使用 CommitStuckFinish 黑盒，在达到调试超时后打印信息并结束仿真；其他环境该黑盒的 fired 输出固定为 0。
 

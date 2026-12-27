@@ -6,27 +6,27 @@ Matrix requests share CoupledL2's directory, main pipeline, MSHRs, and CHI coher
 
 ## Design Specifications
 
-Table: HBL2 parameters in DefaultMatrixConfig
+Table: HBL2 parameters and defaults {#tbl:xsai-hbl2-parameters}
 
-| Parameter                 | Configuration                                                 |
-| ------------------------- | ------------------------------------------------------------- |
-| Number of Slices          | 8                                                             |
-| Sets and ways per Slice   | 512 sets, 8 ways                                              |
-| Capacity per Slice        | 256 KiB                                                       |
-| Total capacity            | 2 MiB                                                         |
-| Cache-line size           | 64 B                                                          |
-| Channel A / D data beat   | 32 B                                                          |
-| Matrix read-data response | 512 bits per Slice, one line per handshake                    |
-| PutBuffer                 | 4 entries per Slice, one line per entry                       |
-| MSHRs                     | 16 entries per Slice, at most 15 occupied by channel A        |
-| DataStorage MCP2          | Disabled                                                      |
-| Matrix-guided prefetching | Disabled by default; enabled through a separate configuration |
+| Parameter | Expression or source | Default |
+| --- | --- | --- |
+| Slices | `B=L2NBanks` | 8 |
+| Sets and ways per Slice | `sets`, `ways` | 512 sets, 8 ways |
+| Capacity per Slice | `sets × ways × 64` B | 256 KiB |
+| Total capacity | `B × sets × ways × 64` B | 2 MiB |
+| Cache line | `blockBytes` | 64 B |
+| Channel A / D data beat | `beatBytes` | 32 B |
+| Matrix read response | 512 bits per Slice, one line per handshake | 8 ports |
+| PutBuffer | 4 entries per Slice, one line each | 32 entries total |
+| MSHRs | `mshrs` per Slice, at most `mshrs−1` for channel A | 16, up to 15 for A |
+| DataStorage MCP2 | Matrix profiles disable the request spacing limit | Disabled |
+| Matrix-guided prefetching | Selected by the L2 prefetch sources | Enabled alongside other sources |
 
-`DefaultMatrixConfig` inherits the 512-set, 8-way structure of `DefaultConfig`, increases the Slice count from 4 to 8, and disables DataStorage's MCP2 request-interval restriction. Total capacity is $512 \times 8 \times 64\ \mathrm{B} \times 8 = 2\ \mathrm{MiB}$, determined by the sets per Slice, way count, cache-line size, and Slice count.
+`DefaultMatrixConfig` inherits sets and ways from `DefaultConfig` and raises the Slice count from 4 to 8. Minimal and Tiny have two Slices totaling 512 KiB per core. `--l2-cache-size C` specifies KiB per core. The generator sets `sets=floor(C×1024/(B×ways×64))`. Use the table to recover actual capacity.
 
-The eight Slices have 128 MSHR entries in total. L1Cache / PTW and matrix requests share the MSHRs available to channel A. Channel A requests can occupy at most 15 MSHR entries per Slice, reserving one entry of allocation headroom for other channels.
+Each core has `B × mshrs` MSHRs (default 128). L1Cache, PTW and matrix requests share the channel A quota. Each Slice reserves one entry for other channels.
 
-The aggregate matrix read-response width across the eight Slices is 512 B/cycle. Matrix writes enter at 32 B/beat per Slice, for an aggregate input width of 256 B/cycle. These values are interface limits under continuous handshakes without conflicts. Actual throughput depends on bank distribution, DataStorage accesses, queue occupancy, and coherence transactions.
+Across B Slices the matrix read outputs carry `64 × B` bytes/cycle (default 512) and write inputs carry `32 × B` bytes/cycle (default 256). CUTE also limits returns to [P ports](../../cute/Integration.md). These interface limits assume continuous handshakes without conflicts. Address distribution, DataStorage, queues and coherence affect sustained throughput.
 
 ## Overall Design
 
@@ -88,4 +88,4 @@ CustomL1Hint records an isMatrixData entry for matrix AccessAckData. Slice allow
 
 ## Matrix-Guided Prefetching
 
-Matrix-guided prefetching generates subsequent cache-line addresses from matrix descriptors supplied by CUTE and training on demand requests. `DefaultMatrixConfig` disables this feature by default, `DefaultMatrixPrefetchConfig` enables it, and `DefaultMatrixOnlyPrefetchConfig` retains only this prefetch source. See [Matrix-guided prefetching](MatrixPrefetch.md) for the control interface, address generation, scheduling, and queue behavior.
+`DefaultMatrixConfig` enables matrix-guided prefetching. HBL2 uses descriptors supplied by CUTE to select future A loads. Demand training cancels queued requests for lines already accessed by the same task. See [Matrix-Guided Prefetching](MatrixPrefetch.md) for configuration and scheduling.

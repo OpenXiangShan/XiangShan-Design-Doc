@@ -2,8 +2,8 @@
 
 - Version: V2R2A
 - Status: OK
-- Date: 2026/10/13
-- commit: [XSAI ee268923](https://github.com/OpenXiangShan/XSAI/tree/ee268923b7175d79a9d0183a0181a684ccec9487)
+- Date: 2026/12/27
+- commit: [XSAI 1476228a](https://github.com/OpenXiangShan/XSAI/tree/1476228a37152c09c0488fa3cd2c03008d3b5848)
 
 ## Glossary of Terms
 
@@ -49,9 +49,10 @@ Table: Currently legal data-type encodings
 | 3         | uint8 | 10        | bf16          |
 | 4         | int32 | 11        | tf32          |
 | 5         | nvfp4 | 12        | fp32          |
-| 6         | mxfp4 | 13–15     | Unimplemented |
+| 6 | mxfp4 | 13 | mxint4 |
+| 14 | mxfp8e5m2 | 15 | mxfp8e4m3 |
 
-The `Mcfg` functional unit checks the type_code and table_sel of `msetcfg`; illegal encodings cause an illegal-instruction exception. During execution, Mma also checks the A/B/C type combinations enabled by `MatrixIsaParams`. `DefaultMatrixConfig` enables int8/uint8 to int32, matching FP8 types to FP32, and BF16 to FP32.
+All 16 type codes are defined for `table_sel=0`. Mcfg checks the encoding on write. Mma then checks the triple against `MatrixIsaParams`. For example, mxint4 requires two sources with code 13, a destination with code 12 and `Mxint4F32` enabled. See [CUTE](../../cute/index.md) for supported combinations.
 
 ## State updates
 
@@ -72,4 +73,4 @@ Table: MCfgGen interfaces
 | walkMcfg       | Input     | CommitWidth channels of configuration walk information   |
 | mcfg           | Output    | Configuration table used by current decoding             |
 
-The implementations are in [MCfgGen.scala](https://github.com/OpenXiangShan/XSAI/blob/ee268923b7175d79a9d0183a0181a684ccec9487/src/main/scala/xiangshan/backend/decode/MCfgGen.scala) and [MCfgBuffer.scala](https://github.com/OpenXiangShan/XSAI/blob/ee268923b7175d79a9d0183a0181a684ccec9487/src/main/scala/xiangshan/backend/rob/MCfgBuffer.scala).
+The implementations are in [MCfgGen.scala](https://github.com/OpenXiangShan/XSAI/blob/1476228a37152c09c0488fa3cd2c03008d3b5848/src/main/scala/xiangshan/backend/decode/MCfgGen.scala) and [MCfgBuffer.scala](https://github.com/OpenXiangShan/XSAI/blob/1476228a37152c09c0488fa3cd2c03008d3b5848/src/main/scala/xiangshan/backend/rob/MCfgBuffer.scala).

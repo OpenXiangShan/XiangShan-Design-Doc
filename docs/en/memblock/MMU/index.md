@@ -232,6 +232,8 @@ XSAI adds an MLSU request port to MemBlock's Load DTLB request group, sharing th
 
 MLSU translates and checks permissions for the matrix memory descriptor's starting base address, then passes the physical base address, row stride, and dimensions to CUTE. CUTE generates subsequent row addresses from this information. LocalMMU arbitrates requests and routes identifiers; later rows do not perform per-row page-table walks or permission checks. See [MLSU](../LSU/MLSU.md) for address requirements and exception handling.
 
+For non-whole-register scale transfers with either dimension zero, MLSU bypasses base translation and permission results. If guest physical address recovery must wait for the ROB, the DTLB asserts `tlbreplayWaitRob`. MemBlock registers this signal for the corresponding port and the replay entry waits for the ROB head to advance. See [MLSQ](../LSU/LSQ/MLSQ.md).
+
 ### Existing Request Interfaces
 
 The interface list between the MMU module and upper-level modules is shown in [@tbl:MMU-IO-list].

@@ -1,10 +1,5 @@
 # XiangShan ICache Design Document
 
-- Version: V2R2
-- Status: OK
-- Date: 2025/03/07
-- commit：[4b2c87ba1d7965f6f2b0a396be707a6e2f6fb345](https://github.com/OpenXiangShan/XiangShan/tree/4b2c87ba1d7965f6f2b0a396be707a6e2f6fb345)
-
 ## Glossary of Terms
 
 | Abbreviation | Full name                                | Description                                                                  |
@@ -145,7 +140,7 @@ documentation](WayLookup.md).
 
 #### Hardware prefetch and software prefetch
 
-After V2R2, ICache may accept prefetch requests from two sources:
+ICache can receive prefetch requests from two sources.
 
 1. Hardware prefetch requests from Ftq, based on FDIP algorithm.
 2. The software prefetch request from LoadUint in Memblock is essentially the
@@ -239,7 +234,7 @@ henceforth be called special cases:
 | PMP      | mmio          | Physical address is in MMIO space                       | Disable fetching, mark the fetch block as mmio, and perform **non-speculative** fetching by IFU                             |
 | ITLB     | pbmt.NC       | Page attributes are non-cacheable and idempotent        | Disable instruction fetching, allowing the IFU to perform **speculative** fetching.                                         |
 | ITLB     | pbmt.IO       | Page attributes are non-cacheable and non-idempotent    | PMP MMIO                                                                                                                    |
-| MainPipe | ECC error     | Main pipeline detects ECC errors in MetaArray/DataArray | See [ECC section](#sec:icache-ecc); the old version is the same as ITLB af, while the new version performs automatic retry. |
+| MainPipe | ECC error | MainPipe detects a MetaArray or DataArray error | Invalidate and refetch as described in [@sec:icache-ecc] [ECC](#sec:icache-ecc) |
 
 ### Low-power design of DataArray with bank partitioning {#sec:icache-dataarray-per-bank-lowpower}
 
@@ -363,14 +358,7 @@ ITLB (i.e., assert `ITLB.flushPipe`).
 
 ### ECC {#sec:icache-ecc}
 
-First, it should be noted that the ICache, with default parameters, uses parity
-code, which only has 1-bit error detection capability and no error recovery
-capability. Strictly speaking, it cannot be considered ECC (Error Correction
-Code). However, on one hand, it can be configured to use secded code; on the
-other hand, we extensively use ECC in the code to name error detection and
-recovery-related functions (`ecc_error`, `ecc_inject`, etc.). Therefore, this
-document will still use the term ECC to refer to error detection, recovery, and
-injection functions to maintain consistency with the code.
+ICache uses parity by default. It detects an odd number of bit errors and cannot correct them directly. SECDED is configurable. The code and this document use ECC for error detection, recovery and injection (`ecc_error`, `ecc_inject`).
 
 The ICache supports error detection, error recovery, and error injection, which
 are part of the RAS[^ras] capability. Refer to the RISC-V RERI[^reri] manual for
@@ -388,12 +376,7 @@ When MissUnit refills data into MetaArray and DataArray, it calculates checksums
 for both meta and data. The former is stored in Meta SRAM along with the
 metadata, while the latter is stored in a separate Data Code SRAM.
 
-When a fetch request reads from SRAM, the check code is also read synchronously.
-The meta/data are verified in the s1/s2 stages of the MainPipe, respectively.
-Software can enable/disable this feature by writing specific values to the
-corresponding CSR bits. In versions from June to December, this is a custom CSR
-`sfetchctl`, which will later be replaced by mmio-mapped CSRs. For details,
-refer to the [CtrlUnit documentation](./CtrlUnit.md).
+An SRAM read returns the check bits alongside the data. MainPipe checks metadata in s1 and data in s2. Software controls checking through the MMIO field `eccctrl.enable`. Checking defaults to enabled when CtrlUnit is absent. See [CtrlUnit](./CtrlUnit.md).
 
 In terms of error-checking code design, the ICache uses a configurable
 error-checking code, with the default being parity code, where the code is the
@@ -412,51 +395,16 @@ To reduce undetectable cases, the data is currently divided into DataCodeUnit
 (default 64-bit) units for separate parity checks. Therefore, for each 64B cache
 line, a total of $8(data) + 1(meta) = 9$ check codes will be calculated.
 
-When the s1/s2 pipeline stages of MainPipe detect an error, the following
-actions are taken:
+When MainPipe detects a local error in s1 or s2, it takes the following steps.
 
-In versions from June to November:
-
-1. Error handling: Triggers an access fault exception, handled by software.
-2. Error reporting: Reports errors to BEU, which will trigger an interrupt to
-   notify the software of the error.
-3. Cancel request: When an error is detected in MetaArray, the read ptag is
-   unreliable, making the hit determination unreliable. Thus, regardless of hit
-   status, no request is sent to L2 Cache. Instead, the exception is directly
-   forwarded to IFU and subsequently to the backend for handling.
-
-In subsequent versions (after
-[#3899](https://github.com/OpenXiangShan/XiangShan/pull/3899)), an automatic
-error recovery mechanism was implemented, so only the following processing is
-required:
-
-1. Error Handling: Refetch from L2 Cache, see [next
-   section](#sec:icache-recover-from-error).
-2. Error reporting: Same as above, reported to the BEU.
+1. Report the error to the BEU. NMI delivery depends on the BEU masks and RNMI acceptance conditions.
+2. Invalidate the affected entries and [@sec:icache-recover-from-error] [refetch from L2](#sec:icache-recover-from-error). A corrupt TileLink response on refetch raises an Instruction Access Fault.
 
 #### Automatic Error Recovery {#sec:icache-recover-from-error}
 
-Note that, unlike the DCache, the ICache is read-only, meaning its data cannot
-be dirty. This implies we can always retrieve the correct data from lower-level
-storage structures (L2/3 Cache, memory). Therefore, the ICache can automatically
-recover from errors by reissuing miss requests to the L2 Cache.
+ICache is read-only and holds no unique dirty copy. It can retry the miss at L2. Recovery depends on reliable lower-level data and the absence of a persistent local fault.
 
-Implementing the refetch functionality itself only requires reusing the existing
-miss fetch path, following the request path of MainPipe -> MissUnit -> MSHR
---tilelink-> L2 Cache. When MissUnit refills data to SRAM, it naturally
-calculates and stores new check codes, so after refetching, it returns to an
-error-free state without additional processing.
-
-The pseudo-code illustrating the behavioral differences between June-November
-and subsequent code is as follows:
-
-```diff
-- exception = itlb_exception || pmp_exception || ecc_error
-+ exception = itlb_exception || pmp_exception
-
-- should_fetch = !hit && !exception
-+ should_fetch = (!hit || ecc_error) && !exception
-```
+Refetch follows MainPipe → MissUnit → MSHR → L2 Cache. MissUnit recomputes and writes check bits during refill. A clean refill restores the contents if the local fault has cleared.
 
 Note: To avoid multi-hit (i.e., multiple ways in the same set having the same
 ptag) after refetch, the valid bits of the corresponding positions in metaArray
@@ -484,36 +432,43 @@ Currently, the ICache supports:
 - Inject into MetaArray or DataArray
 - Injection fails when ECC verification itself is not enabled
 
-The software injection process is illustrated as follows:
+This example assumes identity mapping. Otherwise keep the executable virtual address and the physical address for `ecciaddr` separately.
 
 ```asm
 inject_target:
-  # maybe do something
   ret
 
 test:
-  la t0, $BASE_ADDR     # 载入 mmio-mapped CSR 基地址
-  la t1, inject_target  # 载入注入目标地址
-  jalr ra, 0(t1)        # 跳转到注入目标以保证其加载到 ICache
-  sd t1, 8(t0)          # 向 CSR 写入注入目标地址
-  la t2, ($TARGET << 2 | 1 << 1 | 1 << 0)  # 设置注入目标、注入使能、校验使能
-  sd t1, 0(t0)          # 向 CSR 写入注入请求
+  la t0, $BASE_ADDR     # MMIO CSR base
+  la t1, inject_target  # Target address
+  jalr ra, 0(t1)        # Bring the target into ICache
+  sd t1, 8(t0)          # Write ecciaddr
+  li t2, ($TARGET << 2 | 1 << 1 | 1 << 0)  # Target, inject and enable
+  sd t2, 0(t0)          # Request injection
+  fence iorw, iorw      # Order configuration before polling
 loop:
-  ld t1, 0(t0)          # 读取 CSR
-  andi t1, t1, (0b11 << (4+1)) # 读取注入状态
-  beqz t1, loop         # 如果注入未完成，继续等待
+  ld t3, 0(t0)          # Keep the full snapshot before read-clear
+  srli t4, t3, 4
+  andi t4, t4, 7        # istatus = (t3 >> 4) & 7
+  li t5, 2
+  beq t4, t5, done      # Injected
+  li t5, 7
+  beq t4, t5, error     # Failed
+  j loop
 
-  addi t1, t1, -1
-  bnez t1, error        # 如果注入失败，跳转到错误处理
-
-  jalr ra, 0(t1)        # 注入成功，跳转到注入目标地址以触发错误
-  j    finish           # 结束
+done:
+  jalr ra, 0(t1)        # Trigger checking at the saved address
+  j    finish           # Exit
 
 error:
-  # handle error
+  srli t5, t3, 7        # Extract ierror from the same snapshot
+  andi t5, t5, 7
+  # Handle the failure indicated by ierror
 finish:
   # finish
 ```
+
+A read clears terminal `eccctrl.istatus` values 2 (injected) and 7 (failed). Decode `istatus` and `ierror` from that snapshot. The target can be evicted after the first access, causing injection to fail with a target miss.
 
 We have written a test case, see [this
 repository](https://github.com/OpenXiangShan/nexus-am/pull/48), which tests the

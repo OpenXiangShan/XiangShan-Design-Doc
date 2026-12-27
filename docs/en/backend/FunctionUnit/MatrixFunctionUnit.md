@@ -2,8 +2,8 @@
 
 - Version: V2R2A
 - Status: OK
-- Date: 2026/10/13
-- commit: [XSAI ee268923](https://github.com/OpenXiangShan/XSAI/tree/ee268923b7175d79a9d0183a0181a684ccec9487)
+- Date: 2026/12/27
+- commit: [XSAI 1476228a](https://github.com/OpenXiangShan/XSAI/tree/1476228a37152c09c0488fa3cd2c03008d3b5848)
 
 ## Design Specifications
 
@@ -51,9 +51,9 @@ Table: Mma Legality Checks
 
 `ROWNUM=TLEN/TRLEN` and `ARLEN=ROWNUM×MELEN`. Dimension checks compare upper bounds; zero dimensions also satisfy these conditions. The illegal conditions are ORed into exceptionVec.illegalInstr.
 
-CUTE's ADC and BDC share AB read ports, so the two sources must select different matrix registers. Mma's illegal-instruction check does not include the `ms1 != ms2` constraint; simultaneous reads of the same register trigger a CUTE port-conflict assertion. See [Matrix Registers](../../cute/MatrixReg.md) for the port organization.
+ms1 and ms2 may select the same TR. CUTE coalesces matching reads for the first block of each reduction sweep, then reuses one operand as the block coordinates change. See [matrix registers](../../cute/MatrixReg.md).
 
-AmuMmaIO contains md, ms1, ms2, M/N/K, three element types, isfp, rm, and sat. For a floating-point destination, rm comes from mfrm; otherwise, it comes from mxrm. sat comes from msaten. CUTE's compute datapath does not yet use rm or sat; see [Compute Datapath](../../cute/Compute.md) for the computation behavior.
+The source type and enabled operations determine `blockScaled`. When set, types1 and types2 use AmuScaleType codes 0 through 4 for NVFP4, MXFP4, MXINT4, MXFP8 E5M2 and MXFP8 E4M3 respectively. The destination is FP32, so MXINT4 also sets isfp. The rm field selects mfrm for floating-point destinations and mxrm for integer destinations. The sat field carries msaten. See the [numerical specification](../../cute/Numerics.md) for arithmetic behavior.
 
 ## Marith
 
@@ -66,11 +66,13 @@ Table: AmuCtrlIO
 | Field      | Width                   | Description                                                       |
 | ---------- | ----------------------- | ----------------------------------------------------------------- |
 | op         | 2                       | 0=MMA, 1=MLS, 2=release, 3=arith                                  |
-| data       | 150                     | Control parameters interpreted according to op, with zero padding |
-| pc, coreid | Configuration-dependent | Present only when DiffTest is enabled                             |
+| data | 126 | Maximum of the four payload widths, with shorter payloads zero-extended |
+| pc, coreid | 64, `MaxHartIdBits` | Present only with DiffTest. Both fields are absent by default. |
 
-With 9-bit dimension fields, the effective payload is 53 bits for MMA, 126 bits for MLS, and 13 bits for arith. A forward release request carries a log2Ceil(MsyncRegs)-bit index; the completion return interface carries an MsyncRegs-bit event vector.
+With 9-bit dimensions, MMA occupies 54 bits including blockScaled at bit 53. MLS occupies 126 bits and arith occupies 13 bits. For J = MsyncRegs, release carries a log₂J-bit index and returns a J-bit event vector (default 5 and 32 bits). The two directions handshake independently.
+
+In `BaseConfig(n)`, the control core uses `MaxHartIdBits=max(6,ceil(log₂n))` for n cores (6 by default for one core), subject to system overrides. CUTE uses an 8-bit coreid. Hart IDs must be distinguishable in eight bits for DiffTest.
 
 See [MLSU](../../memblock/LSU/MLSU.md) for address translation and replay of matrix memory operations. CUTE handles data movement, task scheduling, and completion returns. The Fence implementation of matrix synchronization instructions is described in [IntFunctionUnit](./IntFunctionUnit.md#sec:matrix-sync).
 
-See [Mma.scala](https://github.com/OpenXiangShan/XSAI/blob/ee268923b7175d79a9d0183a0181a684ccec9487/src/main/scala/xiangshan/backend/fu/wrapper/Mma.scala) and the [matrix interface bundles](https://github.com/OpenXiangShan/XSAI/blob/ee268923b7175d79a9d0183a0181a684ccec9487/src/main/scala/xiangshan/backend/fu/matrix/Bundles.scala).
+See [Mma.scala](https://github.com/OpenXiangShan/XSAI/blob/1476228a37152c09c0488fa3cd2c03008d3b5848/src/main/scala/xiangshan/backend/fu/wrapper/Mma.scala) and the [matrix interface bundles](https://github.com/OpenXiangShan/XSAI/blob/1476228a37152c09c0488fa3cd2c03008d3b5848/src/main/scala/xiangshan/backend/fu/matrix/Bundles.scala).

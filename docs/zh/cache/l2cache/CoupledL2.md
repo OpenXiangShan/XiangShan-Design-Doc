@@ -6,7 +6,7 @@ CoupledL2 顶层分为多个 Slice、MMIOBridge 和预取器。
 
 XSAI 在 CoupledL2 上增加了 HBL2 矩阵访存扩展。矩阵请求通过 TileLink A 通道进入，共享 CoupledL2 的目录、主流水线、MSHR 和一致性机制；矩阵读数据通过每个 Slice 的独立 MatrixDataOut 返回。详细规格、Get/Put 流程和响应顺序见 [矩阵访存通路 HBL2](HBL2.md)，矩阵预取见 [矩阵引导预取](MatrixPrefetch.md)。
 
-默认预取器包括 L2 本地的预取器 Best-Offset Prefetch（BOP），以及接收 L1 DCache 预取请求的接收器。
+`DefaultMatrixConfig` 的预取来源包括 L2 本地的 Best-Offset Prefetch（BOP）、L1 DCache 预取接收器和矩阵引导预取器。
 
 MMIOBridge 即 MMIO 请求转接桥，用于将 TileLink 总线的 MMIO 请求转换为 CHI 请求，并和 cacheable 地址空间的 CHI 请求做仲裁，从统一的 CHI 接口接入互联总线。
 
@@ -180,7 +180,7 @@ CoupledL2 的硬件预取器接收 BOP 预取请求和 L1 DCache 发送的预取
 
 实验观察发现，L2 Cache 中存在占比较大的不及时预取，即预取器虽然预测到了未来需要的数据，但请求发送较晚，当预取导致的cache miss还在MSHR中等待下层缓存数据返回时，对同地址的Acquire请求已经到达L2。为了不让此类Acquire请求在RequestBuffer入口被阻塞，导致L2入口被占满，后续请求无法进入，当前L2设计了一套合并不及时的Prefetch与后续同地址Acquire的请求融合机制。请求融合功能实现如下：
 
-1.	在SinkA通道的入口RequestBuffer中判断来自L1的A请求是否满足合并条件，条件为：新请求为 Acquire，且在 MSHRs 中存在 miss 请求为 Prefetch，并与 Acquire 地址相同
+1. RequestBuffer 查找同地址、目录未命中、尚未收齐回复且未融合其他请求的预取 MSHR。AcquireBlock / AcquirePerm 还需满足[权限条件](ReqBuf.md)，NtoT、BtoT 不与 NtoB 预取融合。
 2.	若满足合并条件，则新请求不需要进入队列被阻塞，而是直接进入同地址Prefetch对应的MSHR项中，并对该项标记mergeA，新增加一系列请求状态信息，使其包含两个请求的内容
 3.	当目标数据从L3返回后，MSHR项被唤醒，发送任务到主流水线进行处理。在主流水线中选择替换路并回填新数据，而数据块的meta则更新为Acquire请求处理完成后的状态，同时该请求还会将信息传入预取器作为训练
 4.	在处理请求响应时，这个合并请求会从主流水线进入GrantBuffer，对于Prefetch请求，L2返回预取响应；而对于Acquire请求，L2通过grantQueue队列对发出Acquire的上游节点返回数据和响应

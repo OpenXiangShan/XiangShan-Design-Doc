@@ -4,13 +4,9 @@ Currently, CtrlUnit mainly handles ECC check enable/error injection functions
 
 ## mmio-mapped CSR
 
-CtrlUnit implements a set of mmio-mapped CSRs connected to the tilelink bus,
-with the address configurable via parameter `cacheCtrlAddressOpt`, defaulting to
-`0x38022080`. The total size is 128B.
+CtrlUnit implements MMIO CSRs on TileLink. `SoCParameters.ICacheCtrlRange` specifies the 128-byte range at default base `0x38022080`. `SoCParameters.EnableICacheCtrl` controls instantiation.
 
-When parameter `cacheCtrlAddressOpt` is `None`, CtrlUnit **will not be
-instantiated**. In this case, ECC check enable**is enabled by default**, and
-software cannot disable it; software cannot control error injection.
+With `SoCParameters.EnableICacheCtrl=false`, CtrlUnit is absent. ECC checking stays enabled and software cannot inject errors.
 
 Currently implemented CSRs are as follows:
 
@@ -57,6 +53,8 @@ Currently implemented CSRs are as follows:
 | 1     | Inject target SRAM invalid (i.e. `eccctrl.itarget==rsvd`)                     |
 | 2     | The target address for injection (i.e. `ecciaddr.paddr`) is not in the ICache |
 | 3-7   | rsvd                                                                          |
+
+Reading `eccctrl` returns a snapshot. If `istatus` is `injected` or `error`, the read clears both `istatus` and `ierror`. Decode the status and failure reason from the same read.
 
 ## Error Check Enable
 

@@ -2,8 +2,8 @@
 
 - Version: V2R2A
 - Status: OK
-- Date: 2026/10/13
-- commit: [XSAI ee268923](https://github.com/OpenXiangShan/XSAI/tree/ee268923b7175d79a9d0183a0181a684ccec9487)
+- Date: 2026/12/27
+- commit: [XSAI 1476228a](https://github.com/OpenXiangShan/XSAI/tree/1476228a37152c09c0488fa3cd2c03008d3b5848)
 
 ## Glossary of Terms
 
@@ -22,7 +22,7 @@ Table: Terminology Explanation
 - Receives ROB allocation, writeback, commit, and redirect information in sync.
 - Only matrix control requests that have written back and committed can be sent to CUTE.
 - Retains requests when CUTE cannot accept them and backpressures ROB allocation.
-- Outputs CommitWidth candidate channels, merged into one channel by the fixed-priority arbiter in XSCore.
+- Selects the oldest request among CommitWidth candidates inside the buffer and drives one Decoupled output.
 
 ## Function
 
@@ -44,14 +44,16 @@ Table: AmuCtrlEntry signal list
 | needAMU     | An AMU control request needs to be sent                     |
 | writebacked | Control information has written back                        |
 | committed   | The corresponding ROB entry has committed                   |
-| amuCtrl     | Control information waiting to be sent                      |
+| amuCtrlPayloads | Separate command storage indexed in parallel with the status array |
 | canDeq      | Processing is complete; the entry can be reclaimed in order |
 
 Every valid ROB allocation occupies a buffer entry, including ordinary non-matrix instructions. Non-matrix instructions set canDeq directly on commit. Matrix instructions set canDeq after the control-request handshake.
 
 ## Allocation and writeback
 
-Allocation uses the ROB's allocatePtr. The corresponding buffer entry is cleared and allocated only when the ROB accepts the instruction and no redirect occurs. Writeback matches an entry by robIdx.value, stores amuCtrl, and sets writebacked. When DiffTest is enabled, the instruction's PC and coreid are added in the buffer.
+On allocation without a redirect, the buffer initializes state at allocatePtr and sets valid. Writeback matches robIdx.value and requires both a valid port and `amuCtrl.valid` to write the payload and set writebacked. An all-zero payload is therefore valid. DiffTest adds PC and coreid.
+
+Reset, redirect cancellation and reclamation clear only valid and canDeq. Allocation initializes the other flags, and valid writeback replaces the payload.
 
 The buffer determines available capacity from the valid-entry count and the current request count. ROB enqueue reserves RenameWidth entries, while the condition sent ahead to Dispatch reserves 2×RenameWidth entries. Both acceptance conditions are registered before output.
 
@@ -63,7 +65,7 @@ Normal ROB commit sets committed. A request can be sent when:
 valid && needAMU && writebacked && committed && !canDeq
 ```
 
-CommitWidth candidate entries are selected starting at the buffer dequeue pointer. The fixed-priority arbiter in XSCore selects older valid requests first, sending at most one request per cycle to CUTE. Request fire sets canDeq, and the entry is released on the next in-order reclamation.
+A priority encoder selects the oldest pending request among CommitWidth entries starting at deqPtr. The payload bank is the index modulo CommitWidth. Banks below the head bank read the next row and the others read the current row. Rotating the selected lane by the head bank selects the payload. Only `toAMU.fire` sets canDeq for this request.
 
 The dequeue pointer advances by the number of consecutive canDeq entries, reclaiming up to CommitWidth entries per cycle. Both committed ordinary-instruction entries and matrix entries that have completed the handshake participate in in-order reclamation.
 
@@ -73,4 +75,4 @@ On a redirect, the buffer clears affected entries directly according to the circ
 
 Illegal matrix parameters and memory exceptions enter the ROB through the exception path. A redirect clears the control information of the faulting instruction. A software protocol handles matrix-register save/restore and completion synchronization for committed tasks.
 
-The implementation is in [AMUCtrlBuffer.scala](https://github.com/OpenXiangShan/XSAI/blob/ee268923b7175d79a9d0183a0181a684ccec9487/src/main/scala/xiangshan/backend/rob/AMUCtrlBuffer.scala).
+The implementation is in [AMUCtrlBuffer.scala](https://github.com/OpenXiangShan/XSAI/blob/1476228a37152c09c0488fa3cd2c03008d3b5848/src/main/scala/xiangshan/backend/rob/AMUCtrlBuffer.scala).

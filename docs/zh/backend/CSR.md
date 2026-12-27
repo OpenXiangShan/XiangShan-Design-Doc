@@ -2,8 +2,8 @@
 
 - 版本：V2R2A
 - 状态：OK
-- 日期：2026/10/13
-- commit：[XSAI ee268923](https://github.com/OpenXiangShan/XSAI/tree/ee268923b7175d79a9d0183a0181a684ccec9487)
+- 日期：2026/12/27
+- commit：[XSAI 1476228a](https://github.com/OpenXiangShan/XSAI/tree/1476228a37152c09c0488fa3cd2c03008d3b5848)
 
 ## 术语说明
 
@@ -97,7 +97,7 @@ Table: 矩阵 CSR 列表
 | mtilek | 0xcc6 | 当前 K 维规模，只读 |
 | msync | 0xcc7 | 同步计数器数量 |
 
-上述地址由 rocket-chip `bb5d63cbddcc` 的 CSRs 定义。DefaultMatrixConfig 的 TLEN=65536 位、TRLEN=512 位、ROWNUM=128、MELEN=32，ARLEN=4096 位、ALEN=524288 位，对应 tlenb=8192、trlenb=64、alenb=65536、msync=32。
+上述地址由 rocket-chip `8087c71fc0fe` 的 CSRs 定义。按 [CUTE 配置](../cute/Configuration.md)，`tlenb=HT`、`trlenb=T`、`alenb=4H²`、`msync=J`。默认 H=128、T=64 B、J=32，对应读值依次为 8192、64、65536、32。
 
 ### mcsr
 
@@ -111,7 +111,7 @@ Table: mcsr 的定义
 | MFRM | [10:8] | 0 | 浮点舍入模式 |
 | MSATEN | 11 | 0 | 饱和使能 |
 
-别名 CSR 的读写映射到 mcsr 对应字段。MMA 功能单元读取 MXRM、MFRM 和 MSATEN，打包为 AMU 请求中的 rm、sat 字段，随请求在提交后发送到 CUTE。CUTE 的计算通路尚未使用这两个字段，具体舍入行为见 [计算数据通路](../cute/Compute.md)。MSAT、MFFLAGS 由软件写入，尚无 CUTE 运算结果触发的自动累计更新路径。
+别名 CSR 的读写映射到 mcsr 对应字段。MMA 功能单元读取 MXRM、MFRM 和 MSATEN，打包为 AMU 请求中的 rm、sat 字段，随请求在提交后发送到 CUTE。CUTE 的计算通路尚未使用这两个字段，具体舍入行为见 [矩阵乘加数值规约](../cute/Numerics.md)。MSAT、MFFLAGS 由软件写入，尚无 CUTE 运算结果触发的自动累计更新路径。
 
 ### 矩阵规模与只读转译
 
@@ -208,11 +208,13 @@ Table: smblockctl 的定义
 | SBUFFER_THRESHOLD                | [3:0]    | 7      | 控制 sbuffer 的 flush 阈值                              |
 | LDLD_VIO_CHECK_ENABLE            | 4        | 1      | 控制是否开启 ld-ld 违例检查，设 1 代表开启              |
 | SOFT_PREFETCH_ENABLE             | 5        | 1      | 控制是否开启 soft prefetch，设 1 代表开启               |
-| CACHE_ERROR_ENABLE               | 6        | 1      | 控制是否上报 cache 发生的 ecc 错误，设 1 代表开启       |
+| CACHE_ERROR_ENABLE               | 6        | 1      | DCache/Uncache 错误报告及部分执行单元错误处理使能，设 1 开启 |
 | UNCACHE_WRITE_OUTSTANDING_ENABLE | 7        | 0      | 控制是否支持 uncache 的 outstanding 访问，设 1 代表开启 |
 | HD_MISALIGN_ST_ENABLE            | 8        | 1      | 控制是否启用硬件非对齐 store                            |
 | HD_MISALIGN_LD_ENABLE            | 9        | 1      | 控制是否启用硬件非对齐 load                             |
 |                                  | [63:10]  | 0      | 保留                                                    |
+
+`CACHE_ERROR_ENABLE` 当前控制 DCache/Uncache 到 BEU 的错误报告，也用于可选精确 Load 错误和部分原子操作的错误处理。它并非全部缓存 ECC 的总开关：ICache 检查由 `eccctrl.enable` 控制，L2 检查由编译配置控制，BEU 本地/全局中断掩码及 `mnstatus.NMIE` 分别控制后续中断。
 
 ### srnctl
 

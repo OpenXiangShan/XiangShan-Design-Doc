@@ -1,9 +1,5 @@
 # Error Handling
 
-- Version: V2R2
-- Status: OK
-- Date: 2025/04/24
-
 ## Glossary of Terms
 
 | Abbreviation | Full name                                | Descrption                                               |
@@ -31,7 +27,7 @@
 Basic error handling logic: the Cache Level that detects the error reports it;
 the error status corresponding to the address is saved/propagated.
 
-    1. L2 Cache 将在 L2 Cache 检测到的 ECC/DataCheck Error 上报至 BEU，由 BEU 触发中断向软件报告错误
+    1. L2 reports local Directory and DataStorage errors to the BEU. Downstream CHI DataCheck errors propagate through denied/corrupt independently of the local reporting condition.
     2. 对于来自 L1/L3 Cache 的请求，L2 Cache 会根据检测到的错误类型在通信中通知 L1/L3 Cache
     3. 对于来自 L1/L3 Cache 的错误数据，L2 Cache 会将错误类型记录在 meta 中
 
@@ -40,13 +36,9 @@ the error status corresponding to the address is saved/propagated.
 
 #### ECC Check Code
 
-The default ECC code for L2 Cache is currently SECDED. Meanwhile, L2 Cache also
-supports parity, SEC, and other error-correcting codes, which can be modified in
-Configs and configured at compile time. Related [Error Correction Code
-Reference](https://github.com/OpenXiangShan/Utility/blob/master/src/main/scala/utility/ECC.scala).
+L2 uses SECDED by default. Configs can select parity, SEC or other codes at compile time. See [ECC algorithms](https://github.com/OpenXiangShan/Utility/blob/master/src/main/scala/utility/ECC.scala).
 
-For SECDED, for an $n$-bit data, the required number of check bits $r$ must
-satisfy: $2^r \geq n + r + 1$
+For $n$ data bits, choose the Hamming check width $h$ so that $2^h \geq n + h + 1$. SECDED adds one overall parity bit, giving $h + 1$ check bits.
 
 #### ECC processing flow
 
@@ -57,16 +49,9 @@ and the latter is stored together with the data in the array (SRAM) of the
 DataStorage.
 
 1. For tags, ECC encoding/decoding is performed directly on the tag as a unit.
-2. For data, based on physical design and the need for better error detection,
-   the data is currently divided into dataBankBits (128 bits) units for ECC
-   encoding/decoding. Therefore, under the SECDED algorithm requirements, for a
-   512-bit cache line, there should be 4 * 8 = 32 bits of check bits.
+2. Each 128-bit dataBankBits unit has 9 SECDED check bits, for 137 stored bits. A 512-bit line uses 4 × 9 = 36 check bits.
 
-When a memory access request reads from SRAM, the corresponding check code is
-synchronously read out. The MainPipe obtains the check results for the tag and
-data at stages s2 and s5, respectively. Upon detecting an error, the MainPipe
-collects error information at s5, the CoupledL2 arbitrates error signals from
-various Slices, and reports them to the BEU.
+The SRAM read returns the check bits. MainPipe receives tag and data results in s2 and s5 respectively and collects local errors in s5. CoupledL2 arbitrates reports from all slices to the BEU. The data path uses `decode.error` for detection and returns the original data without substituting `decode.corrected`.
 
 ### Bus port
 
@@ -108,7 +93,7 @@ L2 Cache supports configurable Poison/DataCheck:
     - In L2 Cache, DataCheck defaults to odd parity
     - In the L2 Cache, DataCheck only verifies the data and does not check the
       entire packet.
-    - DataCheck errors are reported by the L2 Cache.
+    - DataCheck failures propagate as corrupt.
 
 When the L2 Cache receives data from the L3 Cache and detects an error:
 
@@ -119,25 +104,15 @@ When the L2 Cache receives data from the L3 Cache and detects an error:
 2. When respErr = NDERR/DERR, or any bit in the poison field is 1, or the
    dataCheck parity check detects an error, then MainPipe, when writing to
    Directory in s3, will set dataErr in the corresponding meta to 1.
-3. If dataCheck detects an error, it reuses the ECC error reporting process.
-   MainPipe collects the error information in s5 and reports it to BEU
+3. A DataCheck failure contributes to corrupt.
 
-When the L2 Cache transfers data to the L3 Cache:
+Tag errors affect request usability and data errors affect data integrity. CHI permits different responses depending on channel and transaction. For writes and snoops carrying data, `TXDAT` uses the following rules.
 
-1. If the L2 Cache detects a tag ECC error or the corresponding meta has tagErr
-   = 1, it sets respErr to NDERR and poison to all 0s.
-2. If the L2 Cache detects a data ECC error or the corresponding meta has
-   dataErr = 1, it sets respErr to DERR and the poison field to all 1s.
-3. If L2 Cache detects a data ECC error, or the corresponding meta has tagErr =
-   1 and dataErr = 1, then it will set respErr to NDERR and set poison to all
-   1s.
-4. If no errors are detected in the L2 Cache, respErr is set to OK and poison is
-   set to all 0s.
-5. The dataCheck field fills in the check code for odd parity check on the data.
+1. With `task.corrupt = 1`, set respErr to DERR and all poison bits to one.
+2. With `task.corrupt = 0`, set respErr to OK and all poison bits to zero.
+3. Generate odd parity for dataCheck.
 
-* In the current version, the L2-supported Write/Snoop transactions do not allow
-  respErr to be NDERR in the relevant data packet transmissions (thus, respErr
-  in TXDAT can only be DERR or OK in practice).
+These data responses do not cover all generic combinations of tag and data errors. Consult the corresponding transmit path for `TXRSP` and other transactions.
 
 Coherence State Handling (RN receives a request containing NDERR):
 
@@ -152,13 +127,11 @@ Coherence State Handling (RN receives a request containing NDERR):
 3. For Snoop, L2 probes L1 (ToN), replies with SnpResp_I and NDERR, and does not
    forward (does not reply with CompData) in any case; it temporarily does not
    set the corresponding L2 cache line to Invalid.
-4. For other transactions, L2 ensures the corresponding data cache state is not
-   upgraded (in the current version, this is guaranteed by 1)
+4. For other transactions, L2 prevents an upgrade of the corresponding coherence state.
 
 ## Uncached memory access request error handling.
 
-In CoupledL2, the MMIOBridge converts error-related fields between TL and CHI
-but does not report any errors.
+MMIOBridge translates error fields between TL and CHI without directly reporting to the BEU. Uncache stores generate U_ECC on denied or corrupt responses.
 
 CHI to TL (RXDAT/RXRSP).
 
@@ -170,11 +143,10 @@ CHI to TL (RXDAT/RXRSP).
 - Specifically, for RXRSP (e.g., Comp), since TL-SPEC requires certain response
   types (e.g., AccessAck) to have corrupt = 0, when respErr = NDERR/DERR, denied
   is set to 1.
-- When an error occurs, the ICache or DCache subsequently triggers a Hardware
-  Error, which is reported to the software for handling.
+- NC and MMIO loads raise Load Access Fault on denied and Hardware Error on corrupt alone. DERR and NDERR on MMIO store completion both map to denied and raise Store Access Fault. Instruction fetch errors raise Instruction Access Fault. Uncache store errors also generate U_ECC.
 
 TL to CHI (TXDAT).
 
 1. When corrupt = 1, set respErr to DERR and poison to all 1s
 2. When corrupt = 0, set respErr to OK and poison to all 0s
-3. The dataCheck field fills in the check code for odd parity check on the data.
+3. Generate odd parity for dataCheck.

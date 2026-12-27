@@ -2,8 +2,8 @@
 
 - 版本：V2R2A
 - 状态：OK
-- 日期：2026/10/13
-- commit：[XSAI ee268923](https://github.com/OpenXiangShan/XSAI/tree/ee268923b7175d79a9d0183a0181a684ccec9487)
+- 日期：2026/12/27
+- commit：[XSAI 1476228a](https://github.com/OpenXiangShan/XSAI/tree/1476228a37152c09c0488fa3cd2c03008d3b5848)
 
 ## 基本信息
 
@@ -86,20 +86,20 @@ Table: CUTE 访存事件的接口顺序
 
 | memEvents 下标 | 事件名称 | 计数条件 |
 | -------------- | -------- | -------- |
-| 0 | amu_load_a_done | 物理 AML 任务完成，包括普通 A、A/B 转置和 ZeroTr |
-| 1 | amu_load_b_done | 物理 BML 任务完成，即普通 B 加载 |
-| 2 | amu_load_c_done | 物理 CML load 任务完成，包括 C 加载和 ZeroAcc |
-| 3 | amu_store_done | C 存储完成 |
-| 4 | amu_aml_active | A 装载功能资源 busy |
-| 5 | amu_bml_active | B 装载功能资源 busy |
-| 6 | amu_cml_load_active | C 装载功能资源 busy |
-| 7 | amu_cml_store_active | C 存储功能资源 busy |
+| 0 | amu_load_a_done | TL0 完成 A/B 加载或 ZeroTr |
+| 1 | amu_load_b_done | TL1 完成 A/B 加载或 ZeroTr |
+| 2 | amu_load_c_done | AL0 完成 ACC 加载或 ZeroAcc |
+| 3 | amu_store_done | TR、缩放因子或 ACC 存储完成 |
+| 4 | amu_aml_active | TL0 忙 |
+| 5 | amu_bml_active | TL1 忙 |
+| 6 | amu_cml_load_active | AL0 忙 |
+| 7 | amu_cml_store_active | AS0 忙 |
 | 8 | amu_mem_rd_req | LocalMMU 向末级缓存接口至少发出一个读请求的周期 |
 | 9 | amu_mem_wr_req | LocalMMU 向末级缓存接口至少发出一个写请求的周期 |
 | 10 | amu_mem_rd_32B_req | 握手读请求掩码的有效字节数除以 32，跨 bank 求和 |
 | 11 | amu_mem_wr_32B_req | 握手写请求掩码的有效字节数除以 32，跨 bank 求和 |
 
-backendEvents、memEvents 的下标标识 CUTE 接口中的位置。A/C 的装载完成事件包含对应装载通路执行的 mzero 完成，计数覆盖数据加载和寄存器清零。计算类型事件的位置固定保留，具体可执行的类型组合由 MatrixIsaParams 决定。
+事件名称沿用控制核的编码。`amu_load_a_done`、`amu_load_b_done` 区分物理加载单元，普通和转置的 A、B 均可送往任一单元。缩放因子加载没有独立的完成计数。`amu_cml_store_active` 只覆盖 ACC 存储。各项来源和跨时钟域统计见 [CUTE 性能事件](../cute/Performance.md)。
 
 Backend 按顺序拼接事件列表。前缀为 noEvent、CtrlBlock 基线事件、DataPath、IntScheduler 的前 5 项、FpScheduler、VfScheduler、MemScheduler 的前 10 项；后缀为 CtrlBlock 扩展事件、IntScheduler 剩余项、MfScheduler、MemScheduler 剩余项、上述 9 个 CUTE 事件。矩阵规模 free list、MSET/MRELEASE、Mf IQ 和 MLS IQ 的事件位于后缀中。
 
@@ -107,7 +107,7 @@ MemBlock 将 12 个 CUTE 访存事件追加在访存单元、DTLB、PTW 和 ldDe
 
 `rob_commitInstr` 统计控制核指令提交，`amu_retire` 统计 CUTE 任务窗口退休。矩阵操作从 ROB 提交后，经过请求发送、CUTE 调度和执行，在窗口头完成时计入 `amu_retire`。
 
-实现见 [Backend.scala](https://github.com/OpenXiangShan/XSAI/blob/ee268923b7175d79a9d0183a0181a684ccec9487/src/main/scala/xiangshan/backend/Backend.scala) 和 [MemBlock.scala](https://github.com/OpenXiangShan/XSAI/blob/ee268923b7175d79a9d0183a0181a684ccec9487/src/main/scala/xiangshan/mem/MemBlock.scala)。
+实现见 [Backend.scala](https://github.com/OpenXiangShan/XSAI/blob/1476228a37152c09c0488fa3cd2c03008d3b5848/src/main/scala/xiangshan/backend/Backend.scala) 和 [MemBlock.scala](https://github.com/OpenXiangShan/XSAI/blob/1476228a37152c09c0488fa3cd2c03008d3b5848/src/main/scala/xiangshan/mem/MemBlock.scala)。
 
 ### HPerfMonitor 计数器组织模块
 

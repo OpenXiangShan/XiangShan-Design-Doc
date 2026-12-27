@@ -1,142 +1,91 @@
-# 矩阵加载与存储 MemoryLoader
+# 矩阵加载与存储 MemoryLoader {#sec:cute-loader}
 
-## 设计规格
+## 设计规格 {#sec:cute-loader-spec}
 
-MemoryLoader 将外部按行存放的数据搬入 MatrixReg，或将 C 寄存器结果写回外部存储器。默认外部数据宽度为 64 B，MatrixReg bank entry 为 32 B；一次外部响应通常需要拆成两次内部写入。
+MemoryLoader 在外部存储系统与[矩阵寄存器](MatrixReg.md)之间搬运数据。以下沿用[配置空间](Configuration.md)的记号，外部每拍 D 字节（接入 HBL2 时为 64 B）。加载按掩码更新有效部分，存储发送全掩码的 PutFullData。
 
-默认配置 `ALBLCLLCSL` 中，普通 A/B loader 和 C load/store 均采用 legacy 实现。A、B 转置加载统一交给 AML 封装中的 `TransposeLoadEngine`，BML 处理普通 B 加载。参数化通道实现作为另一种静态配置，见 [参数化 loader](#sec:cute-parameterized-loader)。
+## 总体设计 {#sec:cute-loader-design}
 
-## 总体设计
+![矩阵数据的加载、重排和存储](./figure/cute-loaders.svg){#fig:cute-loaders}
 
-![普通加载、转置加载与 C 存储的数据缓冲](./figure/cute-loaders.svg){#fig:cute-loaders}
+[@fig:cute-loaders] 中，TL0、TL1 均可加载普通或转置的 A、B。SL0、SL1 加载缩放因子。AL0 加载 ACC。TS0、SS0、AS0 分别将 TR、缩放因子、ACC 写回内存。TaskController 优先选用空闲的 TL0、SL0。
 
-[@fig:cute-loaders] 中，普通 A/B 响应按事务标识恢复目标 bank 和 entry，经过响应缓冲写入 MatrixReg。转置路径先按源行收集数据，再将片段分发到多个 bank。C store 则先读取 8×8 结果块，经 FIFO 和两槽重排缓冲拼成 64 B 写请求，最后等待外部写应答。
+执行单元在任务握手时锁存配置。加载请求已发完时，可能还有响应在途或等待写入寄存器。存储的最后一个请求发出后，还须收齐写应答。各执行单元通过完成握手释放任务资源，依赖和访存次序见[任务控制](TaskController.md)。
 
-## 任务配置与完成
+## TR 加载 {#sec:cute-tr-load}
 
-TaskController 通过 `MicroTaskValid`、`MicroTaskReady` 启动 loader，通过 `MicroTaskEndValid`、`MicroTaskEndReady` 回收执行资源。CML load 和 store 分别具有任务 ready、valid 和完成信号，也分别保存目标 C 寄存器编号。
+### 地址生成 {#sec:cute-tr-address}
 
-loader 启动后锁存地址、stride、矩阵尺寸、寄存器编号和相关模式。请求计数在外部请求 `fire` 时推进，响应计数在返回握手时推进，内部写入计数在填充阶段推进。load 在全部数据填入 MatrixReg 后完成；store 在全部数据发出且写应答收齐后完成。
-
-## 普通 A/B 加载
-
-### 地址生成
-
-普通 A 加载的外层坐标为 M，普通 B 加载的外层坐标为 N；两者的内层都是已组织成连续字节的归约维。对外层行 `r`、该行的第 `b` 个外部 beat：
+普通 A、B 的内存形状分别为 M×K、N×K，转置时为 K×M、K×N。设 r 为内存行号，b 为行内 beat 号，L 为连续维的元素数，w 为元素位宽。基址和步长的单位均为字节。指令字段与源布局的关系见 [MLSU](../memblock/LSU/MLSU.md#tbl:MLSU-source-layout)。
 
 ```text
-memoryAddress = baseAddr + r * stride + b * 64
-targetBank    = r % 8
-targetEntry   = floor(r / 8) * 2 + b * 2
+rowBytes = ceil(L * w / 8)
+beats    = ceil(rowBytes / D)
+address  = base + r * stride + b * D
 ```
 
-一次 64 B 响应拆为 `targetEntry` 与 `targetEntry+1` 两个 32 B entry。内部物理行间距的系数 2 由 AB 寄存器完整行容量决定，短 K 任务也使用这个固定间距。
+legacy 实现只使用一个请求口。每组最多 P 行（默认 8 行），先遍历同一 beat 的各行，再推进 beat，最后切换行组。每次读取完整一拍，尾部同样需要可读空间。行数或 beat 数为零时直接完成。
 
-MLSU 生成的 A 描述符为 `row=M, column=K`，B 描述符为 `row=K, column=N`。这些字段保存架构形状，TaskController 会按操作类别解释：普通 B 使用 N 个外层行，每行 K 个连续元素；转置 B 从 K 个源行、每行 N 个连续元素加载。A 转置同样将源行数改为 K、每行元素数改为 M。四种源布局及整寄存器 B 的对应关系见 [MLSU 源内存布局](../memblock/LSU/MLSU.md#tbl:MLSU-source-layout)。
+### 响应与填充 {#sec:cute-tr-fill}
 
-普通 legacy loader 使用外部请求通道 0。请求按一组最多八个外层行交错产生，再推进外部 beat 和下一组行；每次请求仍只搬运一行中的一个 64 B beat。控制器可在此前请求未返回时继续发请求，受事务标识池和返回缓冲容量限制。
+单通道请求将寄存器坐标、末拍标志和异或交换控制编码在 SourceID 中。返回时按标识恢复位置。内存中第 r 行的第 c 个元素普通加载到 TR 的 `(r,c)`，转置加载到 `(c,r)`。两种方式共用按行分发的写入通路。
 
-### 响应定位和填充
+尾拍掩码以半字节为单位生成。例如 e4 一行 65 个元素占 33 B，最后一个字节只写低半字节。未覆盖的位置保留原值。剩余行传输次数从 `rows × beats` 开始，每周期减去 `lines.fire` 的个数，最后一次寄存器写入后进入完成状态。
 
-请求发出时，loader 以分配的 SourceID 为索引记录目标 bank、起始 entry 和是否尾 beat。响应返回时使用 SourceID 查表，恢复该请求对应的写入位置。响应数据进入 fill table，目标 bank 的队列保存对应 fill 项编号。
+## 缩放因子加载与存储 {#sec:cute-scale-transfer}
 
-每个 bank 从自己的队列取待填充项，先写低 32 B，再写高 32 B。不同 bank 可以同时推进内部填充；某个 bank 的 fill 队列满会反压指向该 bank 的返回。最后一条内存响应也需要经过 fill 队列和两次内部写入，loader 才能完成任务。
+每个因子占 1 B，普通布局逐行存放各组因子，转置布局逐组存放各行因子。`ScaleWalk` 保存外层坐标和行内偏移，按行尾、内存缓存行边界和寄存器片段边界中最近的一处切分。SL 按对齐的缓存行读取，再按偏移选出有效字节。
 
-尾 beat 记录的是有效字节数，loader 将其展开为前缀掩码，再拆为两个 32 B 写掩码。有效范围之外的 MatrixReg 字节保留原值；外部读仍覆盖完整 beat，因此源内存需要提供完整 beat 的可读空间。
+普通布局下，基址对齐且 stride 等于每行因子数时，连续短行可共用一拍。每行用满 S 个因子且 `0<S<D` 时，每拍最多合并 `D/S` 行（默认 64/8=8 行）。SS0 收集片段，在整拍凑齐或到达任务末尾时发出写请求。下游阻塞时暂存已发起的同步读返回。
 
-### AB 清零
+## ACC 加载与存储 {#sec:cute-acc-transfer}
 
-`ZeroTr` 使用 AML 的零加载模式，在所有 bank 上逐 entry 写入全零和全字节掩码。默认每个 bank 共 32 个 entry，整个选定 AB 寄存器都被清零，期间不产生外部请求。零加载与普通加载、转置加载共用 AML 的任务资源。
+### 加载 {#sec:cute-acc-load}
 
-## A/B 转置加载
+AL0 按 e32 加载，基址及多行的 stride 按 D 字节 对齐（默认 64 B）。每个响应包含 `D/4` 个元素，分成 `D/(4P)` 份（默认 16 个元素、2 份）。普通加载沿块列分配，转置加载沿块行分配，每次最多写两份。
 
-### 任务与资源
+源坐标 `(r,c)` 转置后 `bank=c%P`、`lane=r%P`，块坐标为 `(floor(c/P),floor(r/P))`（默认 P=8）。经奇偶地址映射后，两个槽可以同拍写入不同的 SRAM。末拍按有效元素产生字节掩码，未写入的 lane 保持原值。
 
-转置 A 和转置 B 均路由到 AML 的 `TransposeLoadEngine`。普通 B 加载使用 BML，可以与 AML 转置任务在不同 AB 寄存器上重叠；普通 A、A/B 转置和 ZeroTr 由 AML 串行执行。
+### 存储 {#sec:cute-acc-store}
 
-转置引擎以源行和源列构成搬运范围，将源矩阵的列转换为 AB 寄存器的外层行。其默认外部 beat 为 64 B，元素格式为 e8、e16 或 e32，e4 会触发格式断言。输入基地址要求 64 B 对齐；多源行时 stride 也要求 64 B 对齐。源行数乘元素字节数最多为 `Tensor_K`，源列数最多为 `Tensor_MN`。零尺寸任务直接完成。
+legacy 和参数化 AS0 共用 `driveAccStore`。普通存储拼接同一 bank 的 `D/(4P)` 个相邻块字（默认 2 个）。转置存储从各 bank 取同一 lane，按列拼成 D 字节（默认 64 B）。读前检查输出队列空间，读返回入队后由发送游标生成写地址。已发送数和已应答数分别按请求、应答握手累加。
 
-### 两槽收集与标签
-
-引擎设置两个收集槽，每槽保存八个 512 bit 源行响应，共 512 B。槽先预留，再发出对应请求，分别维护 expected、issued、received 掩码。响应 SourceID 携带槽号和源行号，回数位置由标签恢复；乱序返回不会改变矩阵坐标。
-
-物理响应 lane 按源行与通道分配规则接收数据。槽在 expected 掩码覆盖的响应全部到达后进入转置写回。两个槽分别收集和排出相邻块，槽满或写回阻塞时停止后续请求。
-
-### 转置写回
-
-填满槽后，通过固定连线从八个源行中选取相应元素，拼成目标 bank 的片段。写回有两个寄存级：第一级选择转置片段，第二级按固定 8 B 步长放置到目标 entry，并输出各 bank 地址、数据和字节掩码。
-
-写回流水线接受反压，只有 writeback 握手才释放当前片段。最后一个内存响应到达后，剩余片段继续经过转置和写回流水线；最后一个片段写入后产生任务完成信号。AML 适配层将写回转为 AB 的逐 bank 字节写，未覆盖的字节继续保留原值。
-
-## 默认 C 加载
-
-### 普通加载
-
-CML 的普通加载按 `baseAddr + m*stride + beat*64` 访问内存。默认 e32 格式中，每个响应包含同一源行的 16 个元素，拆为两个 32 B entry。目标 bank 为 `m%8`，entry 使用固定的 C 行组间距：
-
-```text
-entry = floor(m / 8) * 16 + beat * 2 + fillPhase
-fillPhase = 0 or 1
-```
-
-尾字节用内部写掩码限制；没有写到的 C lane 保留旧值。CML load 与 store 具有独立状态机和独立目标寄存器，可以在不同 C 寄存器上重叠。二者共享配置 payload，TaskController 每周期选择并发送一个任务配置。
-
-### 转置加载
-
-默认 legacy CML 支持 e32 转置加载。源行中的 16 个元素分别成为转置矩阵的不同行；源行坐标决定目标 lane，源列坐标决定目标 bank 和 entry 行组。
-
-一个 64 B 响应分两个 phase，每个 phase 处理八个元素，向八个 bank 各写一个 32 bit lane。每次只打开该 lane 的四字节掩码。目标 entry 由源列所在的 8 行组和源行所在的 8 列组形成，保持与普通 C 布局相同的固定物理行组间距。尾部有效性按元素限制，未覆盖 lane 不被清零。
-
-### C 清零
-
-`ZeroAcc` 通过 CML load 通路将选定 C 寄存器的所有 256 个 entry、所有 bank 全掩码写零，不访问外部存储器。清零不按当前小矩阵形状缩减范围。
-
-TaskController 为 CML 选择普通加载或清零模式，`RepeatRowLoad` 控制位保持为 false；CML 中对应的重复行填充逻辑未启用。
-
-## 默认 C 存储
-
-### 读取与两槽重排
-
-CML store 每次从八个 bank 读取同一 entry，获得一块 8×8×32 bit 数据，共 256 B。返回数据进入深度为 4 的块 FIFO。SRAM 读有一周期延迟，读请求的满阈值为在途返回预留一个队列位置。
-
-重排缓冲设置两个槽。每槽保存八行，每行收集两个 32 B 片段，组成八条 64 B 请求，共 512 B。普通存储把相邻 N 块的同一行拼接；转置存储先在 8×8 块内交换行列，再按原 M 方向拼接。因此两种模式的块读取遍历不同：普通存储 N 块最快，转置存储 M 块最快。
-
-两个槽分别跟踪填充和排出，允许一个槽发送请求时另一个槽继续收集 MatrixReg 返回。外部 ready 拉低时保留当前输出，相关槽不能提前复用。
-
-### 地址与应答
-
-普通存储的外层是 M，连续维是 N；转置存储的外层是 N，连续维是 M。每条请求的地址为外层行起点加连续维的字节偏移，stride 以字节计。读取 C 的物理 entry 始终使用 `Tensor_MN/Matrix_MN = 16` 的固定行组间距。
-
-CML 保存 64 项写等待状态。请求成功发出后标记对应 SourceID 在途，收到写 ACK 后清除。全部数据发完时仍可能存在未应答写请求；只有这些应答全部收齐，store 才完成并允许依赖它的 Release 发射。
+令 `z=D/(4P)`，每次授权每个 bank 可读 `min(2,z)` 个块字。每拍数据需 `ceil(z/2)` 次读授权，默认 1 次。P=4、D=64 B 时需 2 次，前一次读回的半拍数据暂存至后一半返回。
 
 ### 存储边界 {#sec:cute-store-boundary}
 
-默认 C store 处理 e32 的 INT32/FP32 元素，数据布局和重排以 `ResultWidthByte=4` 为基础。MLS 描述符的 `widths` 参与地址与请求计数，但 store 的缓冲、拼接和尾部填零始终按 32 bit 元素执行。e8、e16、e4 描述符会改变计数而不改变数据格式，因此存储任务需要使用 e32。
+下表按转置选择后的内存行描述。非空存储的基址须按 D 字节 对齐（默认 64 B）。多行按整拍步长存放时，stride 也须按 D 字节 对齐，行间不能重叠。
 
-默认 C store 发出完整 64 B `PutFullData`，掩码全一。连续维最后一条请求中超出逻辑范围的元素填零，并随有效元素一起写入外部存储器；该请求覆盖范围内的全部字节都会更新。
+Table: 矩阵存储条件 {#tbl:cute-store-limits}
 
-例如 e32 的一行只有八个待存元素，占 32 B，发出的最后一条请求仍覆盖 64 B；后半部分按尾部规则写零。软件必须为输出保留完整写 beat 覆盖的空间，特别是转置存储中 M 方向不足 16 个元素的最后一组。
+| 单元 | 连续维与步长 | 默认配置 | 空任务 |
+| --- | --- | --- | --- |
+| TS0 | 行元素数为 `8D/w` 的整数倍 | e4、e8、e16、e32 分别为 128、64、32、16 的整数倍 | 直接完成 |
+| AS0 | 普通布局 N、转置布局 M 为 `D/4` 的整数倍 | 16 个 e32 元素的整数倍 | 触发断言 |
+| SS0 普通 | 紧凑布局 stride 等于行字节数，或按 D 字节 对齐分行 | 紧凑或按 64 B 对齐 | 直接完成 |
+| SS0 转置 | 行字节数和 stride 均为 D 的整数倍 | 64 B 的整数倍 | 直接完成 |
 
-Store 派发统一使用 CML 和 `ms` 的低两位选择 C 寄存器，因此有效的存储类别为 C。MLSU 形成的 A/B store 描述符也会进入这一派发分支，实际读取相同低两位编号的 C 寄存器。AB 寄存器只有加载写入和计算读取端口，当前 A/B store 不执行架构定义的 AB 写回。
+TS0、AS0 不支持尾部部分写。普通 SS0 对紧凑布局的最后一拍或分行布局中各行的剩余字节补零，目的缓冲区须为完整写入留出空间。例如 9 行、每行 8 个因子，stride 为 8 B 时写两条缓存行，第二条的高 56 B 为零。这些存储条件由 CUTE 检查，违反断言的访问不产生 MLSU 精确异常。
+
+## 寄存器清零 {#sec:cute-zero}
+
+ZeroTr 令 TL 和配套 SL 在内部生成零数据，待两者均完成后释放任务。ZeroAcc 通过 AL0 清零整个 ACC。清零覆盖寄存器的全部容量，无须访问 HBL2。
 
 ## 参数化 loader {#sec:cute-parameterized-loader}
 
-`LoaderBridgeChannelConfig` 分别选择 A、B、C load、C store 的实现：`L` 使用 legacy，`1`、`2`、`4`、`8` 使用相应响应宽度的参数化模块。C load 和 C store 共用模块，二者必须同为 legacy 或同为参数化实现；参数化模块内部可以为 load 和 store 选择不同响应宽度。
+`LoaderBridgeChannelConfig` 依次指定 TL0、TL1、AL0、TS0、AS0。`L` 选择 legacy，数字 1、2、4、8 选择参数化实现，通道数须整除 `Matrix_MN`。AL0 和 AS0 须同时选择 legacy 或同时选择参数化实现，后者的通道数可不同。SL0、SL1、SS0 使用固定的单通道实现。
 
-Table: 参数化数据通路与默认路径的区别 {#tbl:cute-parameterized-loaders}
+Table: 参数化访存通路 {#tbl:cute-parameterized-loaders}
 
-| 模块 | 机制 | 当前功能边界 |
+| 通路 | 请求和返回 | 参数化路径的深度或模式默认值 |
 | --- | --- | --- |
-| `MultiChannelsABMemLoader` | 每 bank 独立行/beat 计数、请求 FIFO 和返回填充队列；SourceID 编码 tail、bank、entry | 普通加载；转置仍由 AML wrapper 的独立引擎承接 |
-| `ResponseChannelBridge` | 按 SourceID 的 bank 字段，经 Omega 路由到 bank-group 队列 | 路由竞争和队列满会产生反压 |
-| 参数化 C load | 每 bank 独立计数和 fill 队列 | 使用普通加载布局；转置标志未参与锁存和地址生成 |
-| 参数化 C store | 每 bank 深度 4 的读返回队列，两次 32 B collector 拼成 64 B | 普通路径；转置地址状态和块内转置尚不完整 |
-| 参数化 C store ACK | 默认直接统计各 lane ACK 数；也可按 bank 统计 | 全部预计 ACK 到达后完成 |
+| TL0、TL1 | 各有 P 个独立行游标，P 个 `TrLoadResponseFifoDepth` 深的返回 FIFO，写入同一物理 bank 时仲裁 | 各 8 个 FIFO，深度 2 |
+| AL0 | P 个 bank 各自保存请求进度，数据与元数据队列深度为 `AccLoader0FillQueueDepth`，支持转置 | 8 个 bank，深度 2 |
+| TS0 | 按配置宽度发出 TR 写请求，接收 P 路 ACK | 8 路 ACK |
+| AS0 | 普通存储按 bank 独立推进，转置存储联合取数，`AccStorer0DirectAckCountMode` 控制应答路径 | 直接累计各路 ACK |
 
-参数化 AB 返回队列默认深度为 2，C load fill 队列默认深度为 2，response bridge 每 bank 队列默认深度为 8。Omega 网络由多层 2×2 组合交换及 perfect shuffle 构成，响应在网络输出处进入 bank-group 队列；路径竞争或队列满时向输入传播反压。
+`ResponseChannelBridge` 按标识选择返回目的，经过 Omega 网络进入每个 bank 的队列，深度为 `ResponseBridgeQueueDepth`（默认 8）。路径竞争和队列满都会产生反压。请求仲裁与返回标识见[访存接口与系统集成](Integration.md)。
 
-参数化 C store 的 `transpose_scp_addr` 固定为零，collector 按 bank 原顺序拼接两个 32 B 返回；转置模式目前缺少逐块地址推进和块内行列交换，需要使用 legacy CML 完成转置加载或存储。参数化 store 同样发出全掩码 64 B 写请求，其 collector 按原数据拼接，尾部行为由该模块的计数和数据选择逻辑决定。
+## 实现对应 {#sec:cute-loader-sources}
 
-## 实现对应
-
-本节对应 [TaskController 形状解释](https://github.com/OpenXiangShan/CUTE/blob/d27b93d61c359478f4202f8f42cbfe82c830912a/src/main/scala/TaskController.scala)、[AMemoryLoader](https://github.com/OpenXiangShan/CUTE/blob/d27b93d61c359478f4202f8f42cbfe82c830912a/src/main/scala/AMemoryLoader.scala)、[BMemoryLoader](https://github.com/OpenXiangShan/CUTE/blob/d27b93d61c359478f4202f8f42cbfe82c830912a/src/main/scala/BMemoryLoader.scala)、[TransposeLoadEngine](https://github.com/OpenXiangShan/CUTE/blob/d27b93d61c359478f4202f8f42cbfe82c830912a/src/main/scala/TransposeLoadEngine.scala)、[CMemoryLoader](https://github.com/OpenXiangShan/CUTE/blob/d27b93d61c359478f4202f8f42cbfe82c830912a/src/main/scala/CMemoryLoader.scala) 和 [MultiChannelsCML](https://github.com/OpenXiangShan/CUTE/blob/d27b93d61c359478f4202f8f42cbfe82c830912a/src/main/scala/MultiChannelsCML.scala)。
+[TrMemoryLS.scala](https://github.com/OpenXiangShan/CUTE/blob/36d1527f5ee490626b6a5043ae347f839518bf3e/src/main/scala/TrMemoryLS.scala) · [ScaleMemoryLS.scala](https://github.com/OpenXiangShan/CUTE/blob/36d1527f5ee490626b6a5043ae347f839518bf3e/src/main/scala/ScaleMemoryLS.scala) · [AccMemoryLS.scala](https://github.com/OpenXiangShan/CUTE/blob/36d1527f5ee490626b6a5043ae347f839518bf3e/src/main/scala/AccMemoryLS.scala) · [MultiChannelTrMLS.scala](https://github.com/OpenXiangShan/CUTE/blob/36d1527f5ee490626b6a5043ae347f839518bf3e/src/main/scala/MultiChannelTrMLS.scala) · [MultiChannelAccMLS.scala](https://github.com/OpenXiangShan/CUTE/blob/36d1527f5ee490626b6a5043ae347f839518bf3e/src/main/scala/MultiChannelAccMLS.scala) · [ResponseChannelBridge.scala](https://github.com/OpenXiangShan/CUTE/blob/36d1527f5ee490626b6a5043ae347f839518bf3e/src/main/scala/ResponseChannelBridge.scala)

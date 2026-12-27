@@ -1,102 +1,105 @@
-# Matrix Registers: MatrixReg
+# Matrix Registers: MatrixReg {#sec:cute-reg}
 
-## Design Specifications
+## Design Specifications {#sec:cute-reg-spec}
 
-CUTE uses four shared AB MatrixReg registers and four C MatrixReg registers. A and B are roles in matrix operations, and both roles select inputs from the same set of AB registers; C stores initial accumulator values and results. TaskController tracks task dependencies directly by matrix register number.
+Both A and B can select TR0 through TR3. Block-scaled operations also read scales with the same indices. ACC0 through ACC3 hold accumulator values. All three arrays use single-port SRAMs with one-cycle read latency.
 
-Table: Default matrix register organization {#tbl:cute-matrixreg-geometry}
+See [Configuration space](Configuration.md) for notation. Let `U=H/P` (default 16) and `Q=T/R` (default 2). F counts physical TR banks. V and Z denote scale bandwidth and bank count, defined below. Omit the scale arrays when S=0.
 
-| Property               | AB MatrixReg                | C MatrixReg                                                  |
-| ---------------------- | --------------------------- | ------------------------------------------------------------ |
-| Register count         | 4                           | 4                                                            |
-| Capacity per register  | 128×64 B = 8 KiB            | 128×128×4 B = 64 KiB                                         |
-| Logical bank count     | 8                           | 8                                                            |
-| Bank entry width       | 32 B                        | 32 B, containing eight 32-bit elements                       |
-| Depth per logical bank | 32                          | 256                                                          |
-| SRAM per logical bank  | One 32-row single-port SRAM | One 128-row single-port SRAM each for odd and even addresses |
-| Read latency           | 1 cycle                     | 1 cycle                                                      |
-| Loader write mask      | Per byte                    | Per byte                                                     |
+Table: Physical organization per register {#tbl:cute-matrixreg-geometry}
 
-![Bank and SRAM organization of AB and C matrix registers](./figure/cute-matrixreg.svg){#fig:cute-matrixreg}
+| Property | TR | Scale | ACC | Defaults (TR / Scale / ACC) |
+| --- | --- | --- | --- | --- |
+| Capacity (B) | HT | HS | 4H² | 8192 / 1024 / 65536 |
+| SRAM count | F | Z | 2P | 16 / 8 / 16 |
+| Depth per SRAM | HT/(32F) | HS/V | U²/2 | 16 / 16 / 128 |
+| Word size (B) | 32 | V/Z | 4P | 32 / 8 / 32 |
+| Write granularity (bits) | 4 | 8 | 8 | 4 / 8 / 8 |
 
-Each logical bank's 32 B data in [@fig:cute-matrixreg] is composed of byte-wide ways, with the SRAM waymask serving as byte write enables. Partial writes update only the masked bytes; other bytes retain the previous register contents. Zeroing is performed by separate ZeroTr or ZeroAcc tasks.
+![Physical organization of TRs, scales and ACCs](./figure/cute-matrixreg.svg){#fig:cute-matrixreg}
 
-## AB Address Mapping
+In [@fig:cute-matrixreg], XOR banking supports horizontal and vertical accesses to TRs and scales. Swapping adjacent block columns in odd ACC block rows allows adjacent blocks to be accessed together.
 
-Let `P = Matrix_MN`, `P = 8`; each logical row has a capacity of `Tensor_K = 64 B`, and each bank entry has a width of `R = ReduceWidthByte`, `R = 32 B`. Each logical row therefore occupies two entries. A stores M reduction vectors in its register; B stores N reduction vectors for column-wise broadcast. The load path performs any required B transposition; BDC reads reduction vectors that have already been arranged.
+Each TR cell represents one SRAM word spanning eight rows of 4 B each. Its number identifies the physical bank. Each of the five outlines starts at the top left and covers 16 distinct banks. An outline spans an aligned 512 B region. A single memory transfer moves 64 B within that region.
 
-For outer index `r` and byte offset `q` within that row, the default physical address is:
+## TR address mapping {#sec:cute-tr-map}
 
-```text
-bank       = r % 8
-entry      = floor(r / 8) * 2 + floor(q / 32)
-byteInEntry = q % 32
-```
-
-Bank 0 thus stores logical rows 0, 8, 16, and so on, with each row occupying two adjacent entries. Bank 1 stores logical rows 1, 9, 17, and so on, and the remaining banks follow the same pattern. A complete group read takes one 32 B entry from each of the eight banks, yielding eight reduction vectors totaling 256 B.
-
-Table: Default AB layout examples {#tbl:cute-ab-layout}
-
-| Logical row | bank | Entry for the first 32 B | Entry for the second 32 B |
-| ----------- | ---- | ------------------------ | ------------------------- |
-| 0–7         | 0–7  | 0                        | 1                         |
-| 8–15        | 0–7  | 2                        | 3                         |
-| 120–127     | 0–7  | 30                       | 31                        |
-
-ADC selects one AB register, and BDC selects another. The top level does not allow both DataControllers to select the same AB register in the same cycle or both loaders to write the same AB register in the same cycle. TaskController dependencies and FU selection must satisfy these port constraints together.
-
-## AB Read/Write Control
-
-MemoryLoader supplies per-bank addresses, data, and byte masks; DataController supplies read addresses for all eight banks. ABMatrixReg gives writes priority: when a loader write address or write operation is present, the entire DataController group read is blocked. Even if only one bank is written that cycle, the other banks cannot complete that group read.
-
-When no write request is present and DataController requests a read, `BankAddr.ready` permits the read. SRAM returns data in the next cycle, and `Data.valid` is the read-enable signal delayed by one cycle. ABMatrixReg does not retain read data rejected by downstream logic; ADC/BDC hold registers provide this storage.
-
-For example, a read address accepted in cycle t returns data from all eight banks in cycle t+1. If MTE cannot accept it in t+1, DataController holds the group until a later input handshake. Data supply intervals are affected by both loader write priority and MTE backpressure.
-
-## C Address Mapping
-
-Each C bank entry contains eight adjacent N elements from one matrix row. For matrix coordinates `(m,n)`, the default mapping is:
+Let r be the row and q the nibble column. Element k of width w bits starts at `q=k×w/4`. One SRAM word holds eight rows of eight nibbles. `rev(x,n)` reverses the low n bits of x. `F=max(D/4,PR/32)` (default 16). The figure and examples use the default geometry, where set is `floor(r/8)`.
 
 ```text
-bank  = m % 8
-entry = floor(m / 8) * 16 + floor(n / 8)
-lane  = n % 8
+bank   = rev(r >> 3, log2(F)) XOR ((q % (2*D)) >> 3)
+set    = floor(r / (8 * (F / (D/4)))) * (T/D) + floor(q / (2*D))
+offset = (r % 8) * 8 + q % 8
 ```
 
-Here 16 is `Tensor_MN / Matrix_MN`. Lanes 0–7 of an entry hold eight elements along N; the same entry across eight banks forms an 8×8 C matrix block. MTE results are concatenated in row-major order, and CDC writes each output row to its corresponding bank.
+Table: TR mapping examples {#tbl:cute-ab-layout}
 
-Table: Default C layout examples {#tbl:cute-c-layout}
+| r | q | bank | set | offset |
+| --- | --- | --- | --- | --- |
+| 0 | 0 | 0 | 0 | 0 |
+| 7 | 7 | 0 | 0 | 63 |
+| 8 | 0 | 8 | 1 | 0 |
+| 8 | 64 | 0 | 1 | 0 |
+| 127 | 127 | 0 | 15 | 63 |
 
-| Matrix coordinate range | bank  | entry | lane  |
-| ----------------------- | ----- | ----- | ----- |
-| m=0–7, n=0–7            | m     | 0     | n     |
-| m=0–7, n=8–15           | m     | 1     | n−8   |
-| m=8–15, n=0–7           | m−8   | 16    | n     |
-| m=120–127, n=120–127    | m−120 | 255   | n−120 |
+An ordinary D-byte beat spans D/4 banks and writes 4 B per word. A transposed e4 beat holds 2D elements, mapping every eight rows at fixed q to one bank. The default 64 B beat spans 16 banks or 128 e4 elements. Stores invert this mapping.
 
-M row groups have a fixed physical spacing of 16 entries, which CML store also uses for reads. Loads and stores with smaller logical N still use this fixed layout; the compute path requires N to equal 128, as described in [Compute Shape Constraints](Compute.md#sec:cute-compute-shape).
+### Compute read port {#sec:cute-tr-read}
 
-## Even/Odd Single-Port Organization of C
+A compute read covers P rows of R bytes in `ceil(P/8) × R/4` physical banks (default 8 rows of 32 B in 8 banks). `TrXorExchange` restores word order. For P=4 the starting row selects a half-word. Compute ownership excludes concurrent memory access to the same TR.
 
-Each logical C bank is split into even and odd physical SRAMs by the least significant bit of the entry address:
+For identical source indices, both operands request row group zero at the start of each K sweep. `TrMatrixRegReadPortRouter` checks that the addresses agree, issues one read and sends the response to both readers one cycle later. Each subsequent step of the serpentine traversal changes only one coordinate, so the other operand reuses its saved vector. See the [compute datapath](Compute.md).
+
+## Scale address mapping {#sec:cute-scale-map}
+
+Let g index scales within a row. The mapping period has h rows and b columns. A word has y rows and x columns. Defaults are `S=8, V=64, h=64, b=8, y=8, x=1, Z=8`. One word holds the same group in eight consecutive rows and `set=floor(r/8)`.
 
 ```text
-physicalBank = entry % 2
-physicalRow  = floor(entry / 2)
+V = max(D, P * S/Q)
+h = max(min(D,H), P)
+b = max(min(D,S), S/Q)
+y = V/b
+x = V/h
+Z = V/(x*y)
+a = floor(r/y) % Z
+bank = rev(a, log2(Z)) XOR (floor(g/x) % Z)
+set  = (floor(r/h) * (S/b) + floor(g/b)) * Z + a
+lane = (r % y) * x + g % x
 ```
 
-A read of an even entry and a write of an odd entry in the same cycle, or the reverse, can use two different SRAMs. Each physical SRAM has only one access port; a same-cycle read and write to the same even or odd SRAM trigger a conflict assertion, so access timing must satisfy this port constraint.
+Compute reads P rows aligned to S/Q scales per row (default 8 rows of 4), then selects `L/G` active bytes per row by format and K block. Physical stride stays S. Compute reads, store reads and load writes are mutually exclusive.
 
-CMatrixReg accepts request classes from CDC, CML load, and CML store. CDC reads initial C and writes D; CML load writes C; CML store reads C. The module asserts that two read sources or two write sources cannot be present in the same cycle. TaskController guarantees task ordering for the same C register; load, compute, and store on different C registers may overlap using their separate storage arrays.
+## ACC address mapping {#sec:cute-acc-map}
 
-The request class is delayed by one cycle to select the receiver of the next-cycle SRAM response. CDC compute writeback uses a full-entry mask; CML load may use a partial byte mask, particularly for transpose loads that update one 32-bit lane at a time.
+Split matrix coordinates `(m,n)` into block row i, block column j and in-block coordinates. The physical address is given by
 
-## Zeroing and Partial Updates
+```text
+i = floor(m / P)
+j = floor(n / P)
+bank  = m % P
+lane  = n % P
+entry = i * U + (j XOR (i % 2))
+SRAM  = entry % 2
+set   = floor(entry / 2)
+```
 
-`ZeroTr` uses AML to write zeros to all banks of the selected AB register entry by entry; `ZeroAcc` uses CML load to do the same for the selected C register. Neither task issues external memory requests, but both occupy the corresponding loader and complete after the final internal write.
+Table: Adjacent ACC block addresses in the default configuration {#tbl:cute-c-layout}
 
-Ordinary and transpose loads write only bytes covered by valid data; the remaining region retains its previous contents. Computation reads complete reduction blocks and row groups, so valid values must also be prepared in tail padding regions. MatrixReg updates bytes individually, while C store writes complete external beats; see [Matrix Loads and Stores](MemoryLoader.md).
+| i | j | entry | SRAM | set |
+| --- | --- | --- | --- | --- |
+| 0 | 0 | 0 | 0 | 0 |
+| 0 | 1 | 1 | 1 | 0 |
+| 1 | 0 | 17 | 1 | 8 |
+| 1 | 1 | 16 | 0 | 8 |
 
-## Implementation References
+Each bank has one port per even and odd SRAM. Horizontal neighbors 0 and 1 and vertical neighbors 0 and 17 select different SRAMs. AL0 and AS0 can therefore write or read adjacent blocks in pairs. Their two slots must select opposite parities.
 
-This section corresponds to [ABMatrixReg](https://github.com/OpenXiangShan/CUTE/blob/d27b93d61c359478f4202f8f42cbfe82c830912a/src/main/scala/ABMatrixReg.scala), [CMatrixReg](https://github.com/OpenXiangShan/CUTE/blob/d27b93d61c359478f4202f8f42cbfe82c830912a/src/main/scala/CMatrixReg.scala), [register parameters](https://github.com/OpenXiangShan/CUTE/blob/d27b93d61c359478f4202f8f42cbfe82c830912a/src/main/scala/CUTEParameters.scala), and [top-level register port selection](https://github.com/OpenXiangShan/CUTE/blob/d27b93d61c359478f4202f8f42cbfe82c830912a/src/main/scala/CUTETOP.scala).
+CDC uses this mapping to read C and write D. Each P×P block occupies one word in each of P banks (default 8×8 across 8 banks). Compute writes entire words and loads can update individual bytes. CDC delays reads targeting the same physical SRAM as the current writeback.
+
+## Zeroing and partial updates {#sec:cute-reg-update}
+
+ZeroTr clears an entire TR and its matching scale register. ZeroAcc clears an entire ACC. Both generate zeros internally. Loads update only masked positions. The MMA K-tail mask applies only to the operands sent to the array.
+
+## Implementation {#sec:cute-reg-sources}
+
+[TrMatrixReg.scala](https://github.com/OpenXiangShan/CUTE/blob/36d1527f5ee490626b6a5043ae347f839518bf3e/src/main/scala/TrMatrixReg.scala) · [ScaleMatrixReg.scala](https://github.com/OpenXiangShan/CUTE/blob/36d1527f5ee490626b6a5043ae347f839518bf3e/src/main/scala/ScaleMatrixReg.scala) · [AccMatrixReg.scala](https://github.com/OpenXiangShan/CUTE/blob/36d1527f5ee490626b6a5043ae347f839518bf3e/src/main/scala/AccMatrixReg.scala) · [CUTETOP.scala](https://github.com/OpenXiangShan/CUTE/blob/36d1527f5ee490626b6a5043ae347f839518bf3e/src/main/scala/CUTETOP.scala)

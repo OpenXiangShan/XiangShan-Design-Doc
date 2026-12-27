@@ -232,6 +232,8 @@ XSAI 在 MemBlock 的 Load DTLB 请求组中增加 MLSU 请求端口，复用非
 
 MLSU 对矩阵访存描述符的起始基址执行翻译和权限检查，再将物理基址、行步长与规模交给 CUTE。CUTE 根据这些信息生成后续行地址，LocalMMU 负责请求仲裁和标识路由；后续行不会逐行执行页表遍历或权限检查。地址要求和异常处理见 [MLSU](../LSU/MLSU.md)。
 
+非整寄存器的缩放因子访存若任一规模为零，MLSU 跳过基址翻译和权限结果检查。需要补取客户机物理地址且暂不满足 ROB 条件时，DTLB 通过 `tlbreplayWaitRob` 指示等待。MemBlock 将该信号寄存后送到对应端口，重发项等待 ROB 队首推进，见 [MLSQ](../LSU/LSQ/MLSQ.md)。
+
 ### 原有请求接口
 
 MMU 模块的各部分与上层模块接口列表如 [@tbl:MMU-IO-list] 所示。

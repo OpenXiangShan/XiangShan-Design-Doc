@@ -2,8 +2,8 @@
 
 - Version: V2R2A
 - Status: OK
-- Date: 2026/10/13
-- commit: [XSAI ee268923](https://github.com/OpenXiangShan/XSAI/tree/ee268923b7175d79a9d0183a0181a684ccec9487)
+- Date: 2026/12/27
+- commit: [XSAI 1476228a](https://github.com/OpenXiangShan/XSAI/tree/1476228a37152c09c0488fa3cd2c03008d3b5848)
 
 ## Basic Information
 
@@ -86,20 +86,20 @@ Table: Interface Order of CUTE Memory Events
 
 | memEvents Index | Event Name           | Counting Condition                                                                            |
 | --------------- | -------------------- | --------------------------------------------------------------------------------------------- |
-| 0               | amu_load_a_done      | A physical AML task completes, including ordinary A loads, A/B transpose loads, and ZeroTr    |
-| 1               | amu_load_b_done      | A physical BML task completes, namely an ordinary B load                                      |
-| 2               | amu_load_c_done      | A physical CML load task completes, including C loads and ZeroAcc                             |
-| 3               | amu_store_done       | A C store completes                                                                           |
-| 4               | amu_aml_active       | The A load resource is busy                                                                   |
-| 5               | amu_bml_active       | The B load resource is busy                                                                   |
-| 6               | amu_cml_load_active  | The C load resource is busy                                                                   |
-| 7               | amu_cml_store_active | The C store resource is busy                                                                  |
+| 0 | amu_load_a_done | TL0 completes an A/B load or ZeroTr |
+| 1 | amu_load_b_done | TL1 completes an A/B load or ZeroTr |
+| 2 | amu_load_c_done | AL0 completes an ACC load or ZeroAcc |
+| 3 | amu_store_done | TR, scale or ACC store completes |
+| 4 | amu_aml_active | TL0 busy |
+| 5 | amu_bml_active | TL1 busy |
+| 6 | amu_cml_load_active | AL0 busy |
+| 7 | amu_cml_store_active | AS0 busy |
 | 8               | amu_mem_rd_req       | A cycle in which LocalMMU issues at least one read request to the last-level cache interface  |
 | 9               | amu_mem_wr_req       | A cycle in which LocalMMU issues at least one write request to the last-level cache interface |
 | 10              | amu_mem_rd_32B_req   | Valid bytes in handshaking read-request masks divided by 32, summed across banks              |
 | 11              | amu_mem_wr_32B_req   | Valid bytes in handshaking write-request masks divided by 32, summed across banks             |
 
-The backendEvents and memEvents indices identify positions in the CUTE interface. A/C load completion events include mzero completion on the corresponding load paths, so they count both data loads and register clearing. Compute type event positions remain fixed; MatrixIsaParams determines which type combinations can execute.
+The core retains its event names. `amu_load_a_done` and `amu_load_b_done` identify physical loaders. Ordinary and transposed loads of A or B can use either unit. Scale loads have no separate completion count. `amu_cml_store_active` covers only ACC stores. See [CUTE performance events](../cute/Performance.md) for sources and cross-domain accounting.
 
 Backend concatenates event lists in order. The prefix contains noEvent, baseline CtrlBlock events, DataPath, the first 5 IntScheduler events, FpScheduler, VfScheduler, and the first 10 MemScheduler events. The suffix contains extended CtrlBlock events, the remaining IntScheduler events, MfScheduler, the remaining MemScheduler events, and the 9 CUTE events above. Events for the matrix dimension free list, MSET/MRELEASE, Mf IQ, and MLS IQ reside in the suffix.
 
@@ -107,7 +107,7 @@ MemBlock appends the 12 CUTE memory events after the memory unit, DTLB, PTW, and
 
 `rob_commitInstr` counts control-core instruction commits, while `amu_retire` counts retirement from CUTE's task window. After ROB commit, a matrix operation passes through request delivery, CUTE scheduling, and execution; it contributes to `amu_retire` when it completes at the window head.
 
-See [Backend.scala](https://github.com/OpenXiangShan/XSAI/blob/ee268923b7175d79a9d0183a0181a684ccec9487/src/main/scala/xiangshan/backend/Backend.scala) and [MemBlock.scala](https://github.com/OpenXiangShan/XSAI/blob/ee268923b7175d79a9d0183a0181a684ccec9487/src/main/scala/xiangshan/mem/MemBlock.scala).
+See [Backend.scala](https://github.com/OpenXiangShan/XSAI/blob/1476228a37152c09c0488fa3cd2c03008d3b5848/src/main/scala/xiangshan/backend/Backend.scala) and [MemBlock.scala](https://github.com/OpenXiangShan/XSAI/blob/1476228a37152c09c0488fa3cd2c03008d3b5848/src/main/scala/xiangshan/mem/MemBlock.scala).
 
 ### HPerfMonitor Counter Organization Module
 

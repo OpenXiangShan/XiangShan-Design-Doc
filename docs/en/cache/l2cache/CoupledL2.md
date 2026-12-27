@@ -6,7 +6,7 @@ The top level of CoupledL2 consists of multiple Slices, MMIOBridge, and prefetch
 
 XSAI adds the HBL2 matrix memory extension to CoupledL2. Matrix requests enter through TileLink channel A and share CoupledL2's directory, main pipeline, MSHRs, and coherence mechanism; matrix read data returns through a separate MatrixDataOut interface in each Slice. See [Matrix memory access path HBL2](HBL2.md) for detailed specifications, Get/Put flows, and response ordering, and [Matrix-guided prefetching](MatrixPrefetch.md) for matrix prefetching.
 
-The default prefetchers include the L2-local Best-Offset Prefetch (BOP) and a receiver for L1 DCache prefetch requests.
+In `DefaultMatrixConfig`, prefetch sources include the L2 Best-Offset Prefetcher (BOP), the L1 DCache prefetch receiver and the matrix-guided prefetcher.
 
 MMIOBridge, or MMIO request bridge, converts TileLink bus MMIO requests into CHI requests. It arbitrates between these and cacheable address space CHI requests, accessing the interconnect bus through a unified CHI interface.
 
@@ -180,7 +180,7 @@ CoupledL2's hardware prefetcher receives BOP prefetch requests and requests from
 
 Experimental observations reveal that a significant portion of untimely prefetches exist in the L2 Cache. Although the prefetcher predicts future data needs, the requests are sent too late. When the cache miss caused by prefetching is still waiting for data from the lower-level cache in the MSHR, an Acquire request for the same address has already arrived at L2. To prevent such Acquire requests from being blocked at the RequestBuffer entry, which would occupy the L2 entry and prevent subsequent requests from entering, the current L2 design implements a mechanism to merge untimely Prefetch requests with subsequent Acquire requests for the same address. The request merging functionality is implemented as follows:
 
-1.  At the RequestBuffer entry of the SinkA channel, determine whether an A request from L1 meets the merge conditions: the new request is an Acquire, and there exists a miss request in MSHRs that is a Prefetch with the same address as the Acquire.
+1. RequestBuffer checks for a same-address prefetch MSHR that missed in the directory, awaits completion and has no merged request. AcquireBlock and AcquirePerm must also meet the [permission requirements](ReqBuf.md). Neither NtoT nor BtoT can merge into an NtoB prefetch.
 2.  If the merge conditions are met, the new request does not need to enter the queue and be blocked. Instead, it directly enters the MSHR entry corresponding to the same-address Prefetch, marks the entry with mergeA, and adds a series of new request status information to include the contents of both requests.
 3.  When the target data returns from L3, the MSHR entry is awakened, and a task is sent to the main pipeline for processing. In the main pipeline, a replacement way is selected and new data is backfilled, while the meta of the data block is updated to the state after the Acquire request is processed. At the same time, the request also passes information to the prefetcher as training.
 4.  When processing request responses, this merge request enters the GrantBuffer from the main pipeline. For Prefetch requests, L2 returns a prefetch response; for Acquire requests, L2 returns data and responses to the upstream node that issued the Acquire via the grantQueue queue.

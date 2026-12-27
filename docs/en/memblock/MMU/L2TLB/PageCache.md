@@ -259,12 +259,7 @@ HPTW will not be refilled into the Page Cache.
 
 ### Supports ECC verification
 
-Page Cache supports ECC verification. When accessing L0 or L1 entries, an ECC
-check is performed simultaneously. If the ECC check reports an error, it does
-not raise an exception but instead sends a miss signal for that request to the
-L2 TLB. At the same time, the Page Cache flushes the entry with the ECC error
-and re-sends a PTW request. The remaining behavior is the same as when a Page
-Cache miss occurs. The ECC check uses the SECDED strategy.
+SECDED for l0/l1 SRAM entries is optional. With `enablePTWECC` disabled by default, the ECC fields are absent. When enabled, an ECC failure returns a miss to the L2 TLB, invalidates all ways in the set and retries the page walk without raising a synchronous exception directly. Subsequent walk faults follow the normal path. See [ECC, bus errors and RNMI](../../../ras.md).
 
 ### Supports SFENCE flush
 

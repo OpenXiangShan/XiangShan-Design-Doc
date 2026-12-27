@@ -2,8 +2,8 @@
 
 - 版本：V2R2A
 - 状态：OK
-- 日期：2026/10/13
-- commit：[XSAI ee268923](https://github.com/OpenXiangShan/XSAI/tree/ee268923b7175d79a9d0183a0181a684ccec9487)
+- 日期：2026/12/27
+- commit：[XSAI 1476228a](https://github.com/OpenXiangShan/XSAI/tree/1476228a37152c09c0488fa3cd2c03008d3b5848)
 
 整数功能单元包括 jmp, brh, i2f, i2v, f2v, csr, alu, mul, div, fence, bku，以及矩阵扩展增加的规模设置、类型配置和 release 请求生成单元。矩阵乘加与置零请求在 Mf 执行块中生成，见 [MatrixFunctionUnit](./MatrixFunctionUnit.md)。每个功能单元支持的指令如下表：
 
@@ -240,7 +240,11 @@ table: fence fu 支持的指令
 
 ### 矩阵同步 {#sec:matrix-sync}
 
-Fence 增加 macquire、msyncregreset（译码常量 MSYNCRESET）和 mfence。默认配置有 32 个 64 位同步计数器，复位为 0。正向 mrelease 请求携带一个计数器索引，CUTE 的反向完成接口携带 32 位完成向量；一次有效返回可同时标记多个计数器。
+Fence 增加 macquire、msyncregreset（译码常量 MSYNCRESET）和 mfence。共有 J 个 64 位同步计数器（J 为 MsyncRegs，默认 32），复位为 0。mrelease 携带一个计数器索引，CUTE 以 J 位独热向量返回该事件。Fence 将 `amuRelease.ready` 固定为高，按握手更新计数器。
+
+[@fig:xsai-sync] 以计数器 3 为例。较早的矩阵存储全部完成后，CUTE 发出释放事件。计数器从 1 增至 2，满足 `macquire` 的等待条件。
+
+![矩阵同步计数器与标量存储排空](../CtrlBlock/figure/xsai-sync.svg){#fig:xsai-sync}
 
 Table: Fence 矩阵同步行为
 
@@ -254,7 +258,7 @@ Table: Fence 矩阵同步行为
 
 若 msyncregreset 清零的索引与同周期返回向量中的置位项冲突，当前实现执行清零，并抑制该次返回向量的全部加一操作，包括其他索引。若没有这个冲突，则对所有置位项分别加一。
 
-`mfence` 以标量 SBuffer 排空作为完成条件，CUTE 任务可以继续在途。mrelease/macquire 等待此前 Store 及其依赖链完成，无关 Load 或 Compute 可以继续执行，详见 [Release 的同步语义](../../cute/TaskController.md#sec:cute-release)。实现见 [Fence.scala](https://github.com/OpenXiangShan/XSAI/blob/ee268923b7175d79a9d0183a0181a684ccec9487/src/main/scala/xiangshan/backend/fu/Fence.scala)。
+`mfence` 以标量 SBuffer 排空作为完成条件，CUTE 任务可以继续在途。mrelease/macquire 等待此前 Store 及其依赖链完成，无关 Load 或 Compute 可以继续执行，详见 [Release 的同步语义](../../cute/TaskController.md#sec:cute-release)。实现见 [Fence.scala](https://github.com/OpenXiangShan/XSAI/blob/1476228a37152c09c0488fa3cd2c03008d3b5848/src/main/scala/xiangshan/backend/fu/Fence.scala)。
 
 ## bku
 

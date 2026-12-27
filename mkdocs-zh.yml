@@ -27,6 +27,7 @@ extra:
 nav:
   - 首页: index.md
   - 总体架构: overview.md
+  - ECC、总线错误与 RNMI: ras.md
   - 前端:
     - 分支预测单元:
       - frontend/BPU/index.md
@@ -163,9 +164,11 @@ nav:
       - 矩阵引导预取: cache/l2cache/MatrixPrefetch.md
   - 矩阵计算单元 CUTE:
     - cute/index.md
+    - 配置空间: cute/Configuration.md
     - 任务控制 TaskController: cute/TaskController.md
     - 矩阵寄存器 MatrixReg: cute/MatrixReg.md
     - 矩阵加载与存储: cute/MemoryLoader.md
     - 计算数据通路: cute/Compute.md
+    - 矩阵乘加数值规约: cute/Numerics.md
     - 访存接口与系统集成: cute/Integration.md
     - 性能事件与调试: cute/Performance.md

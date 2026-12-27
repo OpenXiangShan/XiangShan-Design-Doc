@@ -2,12 +2,7 @@
 
 ## Functional Description
 
-The CtrlUnit is used to control ECC error injection in the DCache. Each core's
-L1 DCache is configured with a memory-mapped register-controlled controller, and
-each hardware unit supporting ECC is assigned a Control Bank. The configuration
-registers in the CtrlUnit are accessed via MMIO load/store instructions. Once
-the registers are configured, the L1 DCache will trigger an ECC error on the
-first read operation (e.g., a load instruction or MainPipe access).
+CtrlUnit controls DCache ECC injection. Each core has an L1 DCache MMIO controller with one Control Bank per protected unit. Software programs the registers through MMIO. A subsequent read, such as a load or MainPipe access, triggers injection. See [ECC, bus errors and RNMI](../../ras.md) for scope and limitations.
 
 ### Feature 1: Address Space
 
@@ -70,9 +65,7 @@ first read operation (e.g., a load instruction or MainPipe access).
 
 ### Feature 3: Bus Error Unit Controller
 
-* ECC errors from the DCache are uniformly sent to the Bus Error Unit controller
-  for processing. The Bus Error Unit controller stores the following
-  information:
+* DCache reports eligible local ECC errors to the Bus Error Unit. The table lists the information recorded there.
 
   Table: Information stored by the Bus Error Unit
 
@@ -80,10 +73,14 @@ first read operation (e.g., a load instruction or MainPipe access).
   | ---------------- | ----------------------------------- | ------------- | ---------- |
   | cause            | Cause of the error event            | 0             | 0x38010000 |
   | value            | Physical address of the error event | Undefined     | 0x38010008 |
-  | enable           | Event valid mask                    | 1             | 0x38010010 |
+  | enable           | Event capture mask                  | 0xF           | 0x38010010 |
   | global_interrupt | Global interrupt enable mask        | 0             | 0x38010018 |
   | accrued          | Accumulated Event Mask              | 0             | 0x38010020 |
   | local_interrupt  | Hart local interrupt enable mask    | 0             | 0x38010028 |
+
+  `enable` gates updates of `cause` and `value`. It resets to `0xF` for I_ECC, D_ECC, U_ECC and L2_ECC. Accumulation and interrupt delivery are independent of `enable`. The local and global conditions are `(accrued & local_interrupt) != 0` and `(accrued & global_interrupt) != 0`. Both masks reset to zero. NMI acceptance also depends on `mnstatus.NMIE`.
+
+  `cause` and `value` hold a single record. `accrued` is an ordinary read/write bitmap. Because source I_ECC is numbered zero and capture requires `cause == 0`, software must also check `accrued` to determine whether an error occurred.
 
   * Address space
 
@@ -94,6 +91,8 @@ first read operation (e.g., a load instruction or MainPipe access).
     * ICache ECC Error
 
     * DCache Ecc Error
+
+    * Uncache ECC Error (U_ECC for denied or corrupt responses to Uncache stores)
 
     * L2Cache Ecc Error
 
@@ -111,7 +110,7 @@ first read operation (e.g., a load instruction or MainPipe access).
 
 * Report error
 
-  * Tag ECC error: An ECC error is determined as long as it occurs in any path.
+  * A tag ECC error on any way involved in a tag lookup marks the request as erroneous. Reporting depends on the operation.
 
     Table: Tag ECC Error and Tag Hit Relationship
 
@@ -129,18 +128,13 @@ first read operation (e.g., a load instruction or MainPipe access).
     * Data ECC Error: If a hit line has an ECC error, it is considered an ECC
       error. If there is no hit, it is not handled.
 
-    * If an instruction access triggers an ECC error, it is considered a
-      Hardware error and an exception is reported.
+    * For ordinary loads, `EnableAccurateLoadError` defaults to false and local ECC errors are primarily reported through the BEU. When enabled, a delayed error can raise Hardware Error if `cache_error_enable` and the other conditions hold. Lower-level denied and corrupt responses are independent of this option.
 
-    * Any triggered error must send error information to the BEU. When hardware
-      detects an error, it reports to the BEU, triggering an NMI external
-      interrupt.
+    * MainPipe suppresses some local reports for non-miss stores and non-LR atomics. NMI delivery also requires the local interrupt mask and RNMI acceptance conditions.
 
 * Regular memory access instruction
 
-  * For regular memory access instructions such as Load, execution will only
-    trigger tag or data ECC errors, which are reported to the BEU along with a
-    Hardware Error (19).
+  * Ordinary loads report local tag and data errors to the BEU. The precise Hardware Error (19) path depends on `EnableAccurateLoadError`, disabled by default. Lower-level TileLink denied raises Load Access Fault (5), while corrupt alone raises Hardware Error (19).
 
 * Probe/Snoop
 
@@ -174,15 +168,15 @@ first read operation (e.g., a load instruction or MainPipe access).
     * If a data ECC error occurs, the data is written directly without reporting
       the error to L2.
 
+    * StorePipe address probes tie `error` and response `tag_error` low. A non-miss store entering MainPipe also suppresses its local report.
+
 * Atomics
 
-  * For Atomic operations, exceptions are reported, but errors are not forwarded
-    to L2.
+  * For atomics, lower-level TileLink denied raises the corresponding Load or Store Access Fault. Corrupt alone raises Hardware Error. MainPipe reports local ECC in a separate field that AtomicsUnit does not consume directly.
 
 * Multiple Error Selection
 
-  * If multiple errors occur simultaneously, the priority order is ldu0 > ldu1 >
-    ldu2 > MainPipe
+  * The BEU receives one report in priority order MainPipe > ldu0 > ldu1 > ldu2.
 
 \newpage
 ## Overall Block Diagram

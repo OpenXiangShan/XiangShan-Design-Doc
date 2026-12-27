@@ -2,8 +2,8 @@
 
 - 版本：V2R2A
 - 状态：OK
-- 日期：2026/10/13
-- commit：[XSAI ee268923](https://github.com/OpenXiangShan/XSAI/tree/ee268923b7175d79a9d0183a0181a684ccec9487)
+- 日期：2026/12/27
+- commit：[XSAI 1476228a](https://github.com/OpenXiangShan/XSAI/tree/1476228a37152c09c0488fa3cd2c03008d3b5848)
 
 ## 术语说明
 
@@ -133,13 +133,14 @@ Table: 矩阵指令译码分类
 | 上下文初始化 | minit | csr | 等待前序，阻塞后继 |
 | 规模配置 | msettilem/n/k 及立即数形式 | msetmtilexiwf | 写对应 mx 逻辑项 |
 | 矩阵访存 | A/B/C load/store 及转置形式 | mls | 读整数地址、stride 和 mx 规模 |
-| 整寄存器访存 | mla.whole、mlb.whole、mlc.whole、msc.whole | mls | 只读基址，关闭 stride 和规模依赖 |
+| 缩放因子访存 | A/B scale load/store 及转置形式 | mls | 读取对应 TR 的 mcfg 和规模 |
+| 整寄存器访存 | 非转置 MLS，rs2=x0 | mls | 由寄存器几何确定规模与步长 |
 | 乘法累加 | mmacc | mma | 读三个 mx 规模和三个 mcfg 快照 |
 | 清零 | mzero | marith | 无数据源读取 |
 | 完成同步 | mrelease | mrelease | 构造提交后发送的控制请求 |
 | 等待、重置和内存同步 | macquire、msyncregreset、mfence | fence | 采用各自的顺序控制属性 |
 
-MatrixDecoder 的有效表共 31 个指令模式，整寄存器访存包含 mla.whole、mlb.whole、mlc.whole 和 msc.whole。rocket-chip 定义的 msa.whole、msb.whole 编码未接入该译码表。
+MatrixDecoder 为数据和缩放因子分别产生访存操作码。`MldstOpType` 的 bit 8 表示 Store，bit 7 表示缩放因子，bit 5～3 分别选择 C、B、A，bit 2 表示转置。DecodeUnit 在非转置且 rs2 编号为 0 时置 bit 6，标识整寄存器访存。用非零编号寄存器提供数值 0 时仍按普通步长处理。
 
 `needAmuCtrl` 对 mma、marith、mls、mrelease 置位。`mxWen` 在写规模状态时置位，矩阵乘法和加载指令的 mxWen 为 0。MMA 的三个源规模依次为 mtilem、mtilen、mtilek；MLS 根据 A/B/C 类别选择两项，whole-register 形式按寄存器几何生成规模。
 

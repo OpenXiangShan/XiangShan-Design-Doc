@@ -2,8 +2,8 @@
 
 - Version: V2R2A
 - Status: OK
-- Date: 2026/10/13
-- commit: [XSAI ee268923](https://github.com/OpenXiangShan/XSAI/tree/ee268923b7175d79a9d0183a0181a684ccec9487)
+- Date: 2026/12/27
+- commit: [XSAI 1476228a](https://github.com/OpenXiangShan/XSAI/tree/1476228a37152c09c0488fa3cd2c03008d3b5848)
 
 The Rename module receives instruction decode information from the Decode module and allocates robIdx and physical registers based on the decode information, querying the corresponding physical registers for operands. Simultaneously, the module maintains the state of the freeList according to the instruction decode information, instruction commit information, and register release information from RenameTable. It also sends write requests to RenameTable to update the register mapping state during speculative execution, based on the instruction decode and commit information. Additionally, the module handles redirect requests from the ROB, updating the freeList state according to the redirect information. After renaming, Rename sends the renamed instruction information to the Dispatch module.
 
@@ -55,8 +55,8 @@ Table: Use of mx dimension state
 | msettilem/n/k | Integer register or immediate | One mx entry |
 | csrr mtilem/n/k | One mx entry | Integer register |
 | mmacc | mtilem, mtilen, mtilek | No mx destination |
-| Ordinary matrix memory operations | A: M/K; B: K/N; C: M/N | No mx destination |
-| whole-register memory operations, mzero | No mx source | No mx destination |
+| Matrix data and scale transfers | A reads M/K, B reads K/N and C reads M/N. Whole-register forms retain the source mappings | No mx destination |
+| mzero | No mx source | No mx destination |
 
 The mx free list participates in the common allocation condition. Normal commit releases the overwritten physical entry. On a redirect, the RAT, free list, and snapshots recover through the existing walk/re-rename mechanism.
 

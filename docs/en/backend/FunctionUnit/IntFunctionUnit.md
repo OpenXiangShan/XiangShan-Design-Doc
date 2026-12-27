@@ -2,8 +2,8 @@
 
 - Version: V2R2A
 - Status: OK
-- Date: 2026/10/13
-- commit: [XSAI ee268923](https://github.com/OpenXiangShan/XSAI/tree/ee268923b7175d79a9d0183a0181a684ccec9487)
+- Date: 2026/12/27
+- commit: [XSAI 1476228a](https://github.com/OpenXiangShan/XSAI/tree/1476228a37152c09c0488fa3cd2c03008d3b5848)
 
 The integer functional units include jmp, brh, i2f, i2v, f2v, csr, alu, mul, div, fence, bku, and the dimension-setting, type-configuration, and release-request units added by the matrix extension. Matrix multiply-accumulate and zeroing requests are generated in the Mf execution block; see [MatrixFunctionUnit](./MatrixFunctionUnit.md). The instructions supported by each functional unit are listed below:
 
@@ -240,7 +240,11 @@ table: fence fu supported instructions
 
 ### Matrix Synchronization {#sec:matrix-sync}
 
-Fence adds macquire, msyncregreset (decode constant MSYNCRESET), and mfence. The default configuration has 32 synchronization counters, each 64 bits wide and reset to 0. A forward mrelease request carries one counter index; CUTE's completion return interface carries a 32-bit completion vector, allowing a valid return to mark multiple counters at once.
+Fence adds macquire, msyncregreset (decode constant MSYNCRESET) and mfence. There are J (MsyncRegs, default 32) 64-bit synchronization counters reset to zero. Each mrelease supplies one counter index. CUTE returns the event as a J-bit one-hot vector. Fence holds `amuRelease.ready` high and updates counters on handshake.
+
+In [@fig:xsai-sync], CUTE issues a release after all older matrix stores complete. Counter 3 advances from 1 to 2, satisfying the target of `macquire`.
+
+![Matrix synchronization counters and scalar store drain](../CtrlBlock/figure/xsai-sync.svg){#fig:xsai-sync}
 
 Table: Fence Matrix Synchronization Behavior
 
@@ -254,7 +258,7 @@ Table: Fence Matrix Synchronization Behavior
 
 If the index cleared by msyncregreset conflicts with a set bit in the same-cycle return vector, the current implementation performs the clear and suppresses all increments from that return vector, including increments to other counters. With no conflict, every set bit increments its counter independently.
 
-`mfence` completes when the scalar SBuffer is drained; CUTE tasks may remain in flight. mrelease/macquire waits for earlier Store tasks and their dependency chains to complete, while unrelated Load or Compute tasks may continue. See [Release Synchronization Semantics](../../cute/TaskController.md#sec:cute-release) and [Fence.scala](https://github.com/OpenXiangShan/XSAI/blob/ee268923b7175d79a9d0183a0181a684ccec9487/src/main/scala/xiangshan/backend/fu/Fence.scala).
+`mfence` completes when the scalar SBuffer is drained; CUTE tasks may remain in flight. mrelease/macquire waits for earlier Store tasks and their dependency chains to complete, while unrelated Load or Compute tasks may continue. See [Release Synchronization Semantics](../../cute/TaskController.md#sec:cute-release) and [Fence.scala](https://github.com/OpenXiangShan/XSAI/blob/1476228a37152c09c0488fa3cd2c03008d3b5848/src/main/scala/xiangshan/backend/fu/Fence.scala).
 
 ## bku
 

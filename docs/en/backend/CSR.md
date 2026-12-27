@@ -2,8 +2,8 @@
 
 - Version: V2R2A
 - Status: OK
-- Date: 2026/10/13
-- commit: [XSAI ee268923](https://github.com/OpenXiangShan/XSAI/tree/ee268923b7175d79a9d0183a0181a684ccec9487)
+- Date: 2026/12/27
+- commit: [XSAI 1476228a](https://github.com/OpenXiangShan/XSAI/tree/1476228a37152c09c0488fa3cd2c03008d3b5848)
 
 ## Glossary of Terms
 
@@ -97,7 +97,7 @@ Table: Matrix CSRs
 | mtilek  | 0xcc6   | Current K dimension, read-only              |
 | msync   | 0xcc7   | Number of synchronization counters          |
 
-The addresses above are defined by CSRs in rocket-chip `bb5d63cbddcc`. DefaultMatrixConfig sets TLEN=65536 bits, TRLEN=512 bits, ROWNUM=128, MELEN=32, ARLEN=4096 bits, and ALEN=524288 bits, giving tlenb=8192, trlenb=64, alenb=65536, and msync=32.
+The addresses are defined in rocket-chip `8087c71fc0fe` CSRs. From [CUTE configuration](../cute/Configuration.md), `tlenb=HT`, `trlenb=T`, `alenb=4H²` and `msync=J`. With default H=128, T=64 B and J=32 the respective values are 8192, 64, 65536 and 32.
 
 ### mcsr
 
@@ -111,7 +111,7 @@ Table: mcsr Definition
 | MFRM    | [10:8]    | 0           | Floating-point rounding mode   |
 | MSATEN  | 11        | 0           | Saturation enable              |
 
-Reads and writes to the alias CSRs map to the corresponding fields in mcsr. The MMA functional unit reads MXRM, MFRM, and MSATEN, packs them into the rm and sat fields of the AMU request, and sends the request to CUTE after commit. CUTE's compute datapath does not yet use these two fields; its rounding behavior is described in [Compute Datapath](../cute/Compute.md). Software writes MSAT and MFFLAGS; no path currently updates them automatically from CUTE computation results.
+Reads and writes to the alias CSRs map to the corresponding fields in mcsr. The MMA functional unit reads MXRM, MFRM, and MSATEN, packs them into the rm and sat fields of the AMU request, and sends the request to CUTE after commit. CUTE's compute datapath does not yet use these two fields; its rounding behavior is described in [numerical specification](../cute/Numerics.md). Software writes MSAT and MFFLAGS; no path currently updates them automatically from CUTE computation results.
 
 ### Matrix Dimensions and Read-Only Instruction Translation
 
@@ -208,11 +208,13 @@ Table: Definition of smblockctl
 | SBUFFER_THRESHOLD                | [3:0]          | 7             | Controls the flush threshold of the sbuffer                                                   |
 | LDLD_VIO_CHECK_ENABLE            | 4              | 1             | Controls whether to enable ld-ld violation checking, setting 1 means enabled                  |
 | SOFT_PREFETCH_ENABLE             | 5              | 1             | Controls whether soft prefetch is enabled. Setting to 1 enables it.                           |
-| CACHE_ERROR_ENABLE               | 6              | 1             | Controls whether to report ECC errors occurring in the cache. Setting to 1 enables reporting. |
+| CACHE_ERROR_ENABLE               | 6              | 1             | Enables DCache and Uncache error reporting and selected execution-unit error handling. |
 | UNCACHE_WRITE_OUTSTANDING_ENABLE | 7              | 0             | Controls whether uncache outstanding accesses are supported. Set to 1 to enable.              |
 | HD_MISALIGN_ST_ENABLE            | 8              | 1             | Controls whether hardware-unaligned store is enabled.                                         |
 | HD_MISALIGN_LD_ENABLE            | 9              | 1             | Control whether hardware-unaligned load is enabled                                            |
 |                                  | [63:10]        | 0             | Reserved                                                                                      |
+
+`CACHE_ERROR_ENABLE` gates DCache and Uncache reports to the BEU, optional precise load errors and some atomic error handling. ICache checking depends on `eccctrl.enable`, and L2 checking depends on build parameters. BEU interrupt masks and `mnstatus.NMIE` control subsequent interrupt delivery.
 
 ### srnctl
 

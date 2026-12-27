@@ -20,7 +20,7 @@ The control core retains the instruction-fetch and out-of-order execution struct
 
 XSAI adds rename, scheduling, and execution paths for the Mx matrix dimension registers to the backend. Mx holds the matrix dimensions M, N, and K, while MCfgGen maintains matrix register data type configuration. MSET0/MSET1 handle matrix dimension writes and reads; MMA and MZERO generate compute or zeroing commands from the configuration and operands. For matrix memory instructions, MLSU translates and checks the starting address before generating a memory command for CUTE.
 
-Matrix commands are held in AmuCtrlBuffer within the ROB. After the corresponding instructions commit, the commands pass through AMU Arbiter to CUTE. The control core's vector execution resources also support BF16 format conversion, widening multiply-accumulate, base-2 exponentiation, and other operations, providing element-wise computation for inference programs alongside matrix multiply-accumulate.
+Matrix execution units write commands to AmuCtrlBuffer in the ROB. After commit, the buffer sends at most one command per cycle to CUTE in program order. The control core's vector execution resources also support BF16 format conversion, widening multiply-accumulate, base-2 exponentiation, and other operations, providing element-wise computation for inference programs alongside matrix multiply-accumulate.
 
 See [Backend Overview](backend/index.md), [Matrix Function Units](backend/FunctionUnit/MatrixFunctionUnit.md), and [Vector Floating-Point Unit](backend/VFPU.md) for the control-core pipeline and function units.
 
@@ -28,11 +28,11 @@ See [Backend Overview](backend/index.md), [Matrix Function Units](backend/Functi
 
 CUTE comprises TaskController, matrix registers, MTE, load and store units, and memory interfaces. TaskController buffers commands from the control core, maintains matrix register dependencies and execution resource occupancy in the Issue Window, dispatches tasks to ready execution resources, and tracks task completion and retirement.
 
-AB MatrixReg holds A and B operands in four shared tr registers. C MatrixReg holds accumulator values and results in four acc registers. The control core's Mx registers hold matrix dimensions, while CUTE's tr/acc registers hold matrix elements.
+A and B share four tile registers (TRs). With block scaling enabled, each TR has a matching scale register. Four accumulator registers (ACCs) hold initial values and results. Mx holds dimensions in the core, while CUTE stores the elements and scale factors.
 
-MTE is the matrix compute execution resource scheduled by TaskController. It includes operand supply, the MatrixTE compute array, and result writeback. The default array comprises 8×8 PEs. It reads A and B operands from tr and accumulator values from acc, performs `C ← A × B + C`, and writes the result back to acc.
+MTE is the matrix compute execution resource scheduled by TaskController. It includes operand supply, the MatrixTE compute array, and result writeback. The array comprises P×P PEs (default 8×8) as specified by [CUTE configuration](cute/Configuration.md). It reads A and B operands from tr and accumulator values from acc, performs `C ← C + A × Bᵀ`, and writes the result back to acc.
 
-AML and BML load external A and B data into tr, respectively. CML loads the initial accumulator matrix into acc or stores results from acc to external memory. TaskController schedules these load, compute, and store tasks according to their dependencies, allowing independent tasks to overlap.
+Both TR loaders accept ordinary and transposed A or B matrices. Two separate loaders supply scale factors for block-scaled operations. TR, scale and ACC stores have separate datapaths and write to memory in program order.
 
 The execution resources access HBL2 through LocalMMU and Cute2TL. LocalMMU handles request arbitration, transaction identifier management, and response routing, while Cute2TL converts TileLink requests and adapts responses. See [CUTE Matrix Compute Unit](cute/index.md) for the implementation of each submodule.
 
@@ -40,9 +40,9 @@ The execution resources access HBL2 through LocalMMU and Cute2TL. LocalMMU handl
 
 The control core's LSU/LSQ handles scalar and vector memory accesses through DCache, the TLB hierarchy, and page-table walkers. The matrix memory path adds MLSU, DTLB/PMP, and matrix memory queues to supply translated physical base addresses to CUTE commands and maintain memory instruction exception and replay state.
 
-Each core's HBL2 connects both the control core and CUTE. Matrix requests use the cache directory, MSHRs, and coherence mechanisms. A dedicated matrix read-data interface returns complete cache lines to CUTE. In the default matrix configuration, each core's HBL2 holds 2 MiB across 8 banks. The multicore system connects to the shared L3 and system interconnect through CHI.
+Each core has B HBL2 banks (default eight, 2 MiB total). Matrix accesses share the directory, MSHRs and coherence machinery with the core. Dedicated channels return complete lines. With matrix prefetch enabled, CUTE sends load descriptors from the issue window to HBL2 for [matrix-guided prefetching](cache/l2cache/MatrixPrefetch.md) of subsequent A tiles. The multicore system connects to the shared L3 and system interconnect through CHI.
 
-See [MLSU](memblock/LSU/MLSU.md) for address translation and the matrix access flow, and [HBL2](cache/l2cache/HBL2.md) for the matrix cache interface.
+See [MLSU](memblock/LSU/MLSU.md) and [HBL2](cache/l2cache/HBL2.md) for translation and cache access.
 
 ## System Support and Debug {#sec:overview-system}
 
@@ -54,11 +54,11 @@ See [CSRs](backend/CSR.md), [Performance Monitoring](backend/HPM.md), [Debug Mod
 
 ### Command Path {#sec:overview-command}
 
-Matrix instructions pass through decode, register rename, scheduling, and execution in the control core, obtaining dimensions, data types, and required operands. The execution units write the generated commands to AmuCtrlBuffer. After the ROB commits the corresponding instructions, AMU Arbiter sends the commands to CUTE through `AmuCtrlIO`. TaskController receives the commands and schedules the actual data operations according to matrix register dependencies.
+Decode, rename, scheduling and execution provide the dimensions, types and operands. AmuCtrlBuffer selects the oldest committed command with valid writeback data for the single `AmuCtrlIO` port. TaskController schedules tasks according to register dependencies, memory ordering and resource availability.
 
 ### Matrix Data Path {#sec:overview-data}
 
-Matrix data passes through HBL2, Cute2TL, and LocalMMU to AML/BML/CML, which write the selected tr or acc registers. MTE reads operands from tr/acc and writes results back to acc. CML stores the results to external memory through the same memory interfaces. The control core supplies command parameters, while matrix data moves among CUTE's registers and load, compute, and store resources.
+Matrix reads return through HBL2, Cute2TL and LocalMMU to the selected loader. The MTE combines TR vectors and optional scale factors with the C block from the ACC. Each reduction writes back to the ACC. A separate store reads the selected register and writes through HBL2.
 
 ### Synchronization Path {#sec:overview-sync}
 

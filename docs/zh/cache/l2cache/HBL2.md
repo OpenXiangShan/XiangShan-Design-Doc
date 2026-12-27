@@ -6,27 +6,27 @@ HBL2（High Bandwidth L2 Cache）是 XSAI 对 CoupledL2 的矩阵访存扩展。
 
 ## 设计规格
 
-Table: DefaultMatrixConfig 的 HBL2 参数
+Table: HBL2 参数及默认值 {#tbl:xsai-hbl2-parameters}
 
-| 参数 | 配置 |
-| --- | --- |
-| Slice 数 | 8 |
-| 每 Slice 组数、路数 | 512 组、8 路 |
-| 每 Slice 容量 | 256 KiB |
-| 总容量 | 2 MiB |
-| 缓存行大小 | 64 B |
-| A / D 通道数据 beat | 32 B |
-| 矩阵读数据返回 | 每 Slice 512 bit，一次握手一行 |
-| PutBuffer | 每 Slice 4 项，每项一行 |
-| MSHR | 每 Slice 16 项，A 通道至多占用 15 项 |
-| DataStorage MCP2 | 关闭 |
-| 矩阵引导预取 | 默认关闭，使用独立配置开启 |
+| 参数 | 表达式或配置来源 | 默认值 |
+| --- | --- | --- |
+| Slice 数 | `B=L2NBanks` | 8 |
+| 每 Slice 组数、路数 | `sets`, `ways` | 512 组、8 路 |
+| 每 Slice 容量 | `sets × ways × 64` B | 256 KiB |
+| 总容量 | `B × sets × ways × 64` B | 2 MiB |
+| 缓存行大小 | `blockBytes` | 64 B |
+| A / D 通道数据 beat | `beatBytes` | 32 B |
+| 矩阵读数据返回 | 每 Slice 512 bit，一次握手一行 | 8 路 |
+| PutBuffer | 每 Slice 4 项，每项一行 | 共 32 项 |
+| MSHR | 每 Slice `mshrs` 项，A 通道至多占用 `mshrs−1` 项 | 16 项，A 至多 15 项 |
+| DataStorage MCP2 | 矩阵配置关闭请求间隔限制 | 关闭 |
+| 矩阵引导预取 | 由 L2 预取源决定 | 开启，与其他来源共存 |
 
-`DefaultMatrixConfig` 继承 `DefaultConfig` 的 512 组、8 路结构，将 Slice 数从 4 改为 8，并关闭 DataStorage 的 MCP2 请求间隔限制。总容量为 $512 \times 8 \times 64\ \mathrm{B} \times 8 = 2\ \mathrm{MiB}$，由每个 Slice 的组数、路数、缓存行大小和 Slice 数共同决定。
+`DefaultMatrixConfig` 继承 `DefaultConfig` 的组数和路数，将 Slice 数从 4 改为 8。Minimal 和 Tiny 采用 2 个 Slice，每核共 512 KiB。命令行 `--l2-cache-size C` 按 KiB 指定每核容量，生成器取 `sets=floor(C×1024/(B×ways×64))`，实际容量按上表复算。
 
-8 个 Slice 共配置 128 项 MSHR，L1Cache / PTW 和矩阵请求共享 A 通道可用的 MSHR。A 通道请求在每个 Slice 中至多占用 15 项 MSHR，保留一项分配余量供其他通道使用。
+每核共 `B × mshrs` 项 MSHR（默认 128 项）。L1Cache、PTW 和矩阵请求共享 A 通道可用的 MSHR，每个 Slice 保留一项分配余量供其他通道使用。
 
-8 个 Slice 的矩阵读返回接口聚合宽度为 512 B/cycle；矩阵写输入为每 Slice 32 B/beat，聚合输入宽度为 256 B/cycle。这些值描述持续握手且无冲突时的接口上限，实际吞吐受到 bank 分布、DataStorage 访问、队列占用和一致性事务的共同约束。
+各 Slice 矩阵读返回合计 `64 × B` 字节/拍（默认 512 字节/拍），写输入合计 `32 × B` 字节/拍（默认 256 字节/拍），此处 B 为 Slice 数。CUTE 端还受 [P 个回数口](../../cute/Integration.md) 限制。以上为无冲突且持续握手时的接口上限，实际吞吐还受地址分布、DataStorage、队列和一致性事务影响。
 
 ## 总体设计
 
@@ -88,4 +88,4 @@ CustomL1Hint 为矩阵 AccessAckData 保存 isMatrixData 项。该项位于 Hint
 
 ## 矩阵引导预取
 
-矩阵引导预取利用 CUTE 提供的矩阵描述符和需求请求训练生成后续缓存行地址。`DefaultMatrixConfig` 默认关闭该功能，`DefaultMatrixPrefetchConfig` 开启该功能，`DefaultMatrixOnlyPrefetchConfig` 仅保留该预取来源。具体控制接口、地址生成、调度和队列行为见 [矩阵引导预取](MatrixPrefetch.md)。
+`DefaultMatrixConfig` 默认开启矩阵引导预取。HBL2 利用 CUTE 提前送达的描述符选择后继 A 加载，通过需求训练取消同一任务已访问的排队请求。配置和调度见[矩阵引导预取](MatrixPrefetch.md)。

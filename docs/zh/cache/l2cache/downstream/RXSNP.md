@@ -11,6 +11,8 @@ RXSNP模块把来自RXSNP总线通道的Snoop请求进行处理，转化为内�
 3. 在MSHR送出 WriteBackFull/Evict要把回填数据写入DS前，Snoop应该被阻塞，因为Snoop需要的数据仍然在refillBuffer里，而不是DS中。
 4. 在MSHR送出 WriteBackFull/Evict已经把回填数据写入DS，Snoop应该优先被响应，因为Snoop有更高优先级。
 
+若该请求的 rProbe 尚未收到 ProbeAck，RXSNP 阻塞所有命中其请求地址的 Snoop。此条件与是否存在别名无关，避免向同一缓存行重复发送 Probe。
+
 ### 特性2： Snoop(addr=Y）何时嵌套正在进行替换的 MSHR (被替换的行地址 addr=Y）？
 1. 当MSHR确定那一路被替换并且这个替换产生的向Core的probe没有完成时，这个Snoop被阻塞，因为这笔Snoop有可能产生相同地址的一笔相同probe到Core。
 2. 如果MSHR的所有向Core的probe都完成了，Snoop应该嵌套MSHR。

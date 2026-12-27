@@ -25,16 +25,19 @@ XSAI 基于昆明湖 V2 微架构，主要包括控制核、CUTE 矩阵计算单
 
 ## 版本信息 {.unnumbered .unlisted}
 
-本文所述 {{processor_name}} 设计对应以下源码版本。XSAI 采用 2026-10-16 核对的远程 `origin/master` 提交，CUTE 和 XSAICache 采用该提交记录的子模块指针：
+本文所述 {{processor_name}} 设计以 2026-12-27 的 XSAI `master` 为准。CUTE 和 XSAICache 的版本由该提交的子模块指针确定。
 
 | 仓库 | 分支或集成来源 | 源码提交 |
 | --- | --- | --- |
-| [XSAI](https://github.com/OpenXiangShan/XSAI) | `origin/master` | [`ee268923b717`](https://github.com/OpenXiangShan/XSAI/commit/ee268923b7175d79a9d0183a0181a684ccec9487) |
-| [CUTE](https://github.com/OpenXiangShan/CUTE) | XSAI 子模块指针 | [`d27b93d61c35`](https://github.com/OpenXiangShan/CUTE/commit/d27b93d61c359478f4202f8f42cbfe82c830912a) |
-| [XSAICache](https://github.com/OpenXiangShan/XSAICache) | XSAI 子模块指针 | [`1186ab336ad1`](https://github.com/OpenXiangShan/XSAICache/commit/1186ab336ad130767f6e86fd6afc7cd1d24d1098) |
+| [XSAI](https://github.com/OpenXiangShan/XSAI) | `origin/master` | [`1476228a3715`](https://github.com/OpenXiangShan/XSAI/commit/1476228a37152c09c0488fa3cd2c03008d3b5848) |
+| [CUTE](https://github.com/OpenXiangShan/CUTE) | XSAI 子模块指针 | [`36d1527f5ee4`](https://github.com/OpenXiangShan/CUTE/commit/36d1527f5ee490626b6a5043ae347f839518bf3e) |
+| [XSAICache](https://github.com/OpenXiangShan/XSAICache) | XSAI 子模块指针 | [`fdd005d96ddb`](https://github.com/OpenXiangShan/XSAICache/commit/fdd005d96ddbc031c8a9f0d525021428a9a77f93) |
 
-本文采用 `DefaultMatrixConfig`：每个 AB 矩阵寄存器容量为 8 KiB，每个 C 累加寄存器容量为 64 KiB，AB 行宽为 64 B，L2 配置为 8 个 bank，CUTE 采用 `CUTE_8Tops_128SCP` 的计算阵列参数，并按控制核的矩阵参数设置张量维度。该配置关闭矩阵预取；启用矩阵预取的配置、独立 CUTE 预设和其他加载器的参数与接口见相应章节。
+各章用 `DefaultMatrixConfig` 给出默认值。CUTE 的寄存器容量、阵列规模、归约宽度和精度集合由[配置空间](cute/Configuration.md)确定。
+
+[@sec:cute-types] [支持的精度与峰值算力](cute/index.md#sec:cute-types)列出每拍运算量，[矩阵乘加数值规约](cute/Numerics.md)给出分块、舍入和位级算例。默认每核 HBL2 有 8 个 bank，开启[矩阵引导预取](cache/l2cache/MatrixPrefetch.md)。
 
 | 日期       | 版本            | 说明                                         |
 | ---------- | --------------- | -------------------------------------------- |
+| 2026-12-27 | kunminghu-v2r2a | 更新矩阵指令、任务调度、寄存器组织、混合精度计算、访存和预取设计，补充配置空间、分精度算力、乘加数值规约及 ECC 与 RNMI 处理 |
 | 2026-10-16 | kunminghu-v2r2a | XSAI 控制核、矩阵访存、HBL2 与 CUTE 设计说明 |

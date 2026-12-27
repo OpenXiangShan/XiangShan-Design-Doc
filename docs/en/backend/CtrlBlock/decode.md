@@ -2,8 +2,8 @@
 
 - Version: V2R2A
 - Status: OK
-- Date: 2026/10/13
-- commit: [XSAI ee268923](https://github.com/OpenXiangShan/XSAI/tree/ee268923b7175d79a9d0183a0181a684ccec9487)
+- Date: 2026/12/27
+- commit: [XSAI 1476228a](https://github.com/OpenXiangShan/XSAI/tree/1476228a37152c09c0488fa3cd2c03008d3b5848)
 
 ## Glossary of Terms
 
@@ -133,13 +133,14 @@ Table: Matrix instruction decode categories
 | Context initialization                  | minit                                      | csr             | Waits for preceding instructions and blocks subsequent instructions      |
 | Dimension configuration                 | msettilem/n/k and immediate forms          | msetmtilexiwf   | Writes the corresponding mx logical entry                                |
 | Matrix memory operations                | A/B/C load/store and transposed forms      | mls             | Reads integer address, stride, and mx dimensions                         |
-| Whole-register memory operations        | mla.whole, mlb.whole, mlc.whole, msc.whole | mls             | Reads only the base address, disabling stride and dimension dependencies |
+| Scale transfers | A/B scale loads and stores, including transpose | mls | Reads the corresponding TR configuration and dimensions |
+| Whole-register transfer | Non-transposed MLS with rs2=x0 | mls | Derives size and stride from register geometry |
 | Multiply-accumulate                     | mmacc                                      | mma             | Reads three mx dimensions and three mcfg snapshots                       |
 | Zeroing                                 | mzero                                      | marith          | Reads no data sources                                                    |
 | Completion synchronization              | mrelease                                   | mrelease        | Constructs a control request sent after commit                           |
 | Wait, reset, and memory synchronization | macquire, msyncregreset, mfence            | fence           | Uses the ordering attributes of each instruction                         |
 
-The active MatrixDecoder table contains 31 instruction patterns. Whole-register memory operations include mla.whole, mlb.whole, mlc.whole, and msc.whole. The msa.whole and msb.whole encodings defined in rocket-chip are not included in this decode table.
+MatrixDecoder generates separate operations for data and scale transfers. In `MldstOpType`, bit 8 denotes a store, bit 7 selects scales, bits 5 through 3 select C, B and A respectively, and bit 2 selects transpose. DecodeUnit sets bit 6 for a whole-register transfer when the operation is untransposed and the rs2 index is zero. A zero value in a nonzero register still supplies an ordinary stride.
 
 `needAmuCtrl` is set for mma, marith, mls, and mrelease. `mxWen` is set when writing dimension state; matrix multiply and load instructions have mxWen=0. The three source dimensions of MMA are mtilem, mtilen, and mtilek, in that order. MLS selects two dimensions according to the A/B/C category, while whole-register forms derive dimensions from register geometry.
 

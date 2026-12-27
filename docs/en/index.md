@@ -25,16 +25,19 @@ This document provides interim information and may be updated periodically as ne
 
 ## Version Information {.unnumbered .unlisted}
 
-The {{processor_name}} design described here corresponds to the following source versions. XSAI uses the remote `origin/master` commit verified on 2026-10-16; CUTE and XSAICache use the submodule pointers recorded by that commit:
+The {{processor_name}} design follows XSAI `master` as of December 27, 2026. The XSAI commit pins the CUTE and XSAICache revisions.
 
 | Repository                                              | Branch or Integration Source | Source Commit                              |
 | ------------------------------------------------------- | ---------------------------- | ------------------------------------------ |
-| [XSAI](https://github.com/OpenXiangShan/XSAI) | `origin/master` | [`ee268923b717`](https://github.com/OpenXiangShan/XSAI/commit/ee268923b7175d79a9d0183a0181a684ccec9487) |
-| [CUTE](https://github.com/OpenXiangShan/CUTE) | XSAI submodule pointer | [`d27b93d61c35`](https://github.com/OpenXiangShan/CUTE/commit/d27b93d61c359478f4202f8f42cbfe82c830912a) |
-| [XSAICache](https://github.com/OpenXiangShan/XSAICache) | XSAI submodule pointer | [`1186ab336ad1`](https://github.com/OpenXiangShan/XSAICache/commit/1186ab336ad130767f6e86fd6afc7cd1d24d1098) |
+| [XSAI](https://github.com/OpenXiangShan/XSAI) | `origin/master` | [`1476228a3715`](https://github.com/OpenXiangShan/XSAI/commit/1476228a37152c09c0488fa3cd2c03008d3b5848) |
+| [CUTE](https://github.com/OpenXiangShan/CUTE) | XSAI submodule pointer | [`36d1527f5ee4`](https://github.com/OpenXiangShan/CUTE/commit/36d1527f5ee490626b6a5043ae347f839518bf3e) |
+| [XSAICache](https://github.com/OpenXiangShan/XSAICache) | XSAI submodule pointer | [`fdd005d96ddb`](https://github.com/OpenXiangShan/XSAICache/commit/fdd005d96ddbc031c8a9f0d525021428a9a77f93) |
 
-This document uses `DefaultMatrixConfig`: each AB matrix register holds 8 KiB, each C accumulator register holds 64 KiB, AB rows are 64 B wide, and L2 has 8 banks. CUTE uses the compute array parameters of `CUTE_8Tops_128SCP`, with tensor dimensions set from the control core's matrix parameters. Matrix prefetching is disabled in this configuration; the relevant chapters describe configurations with matrix prefetching, standalone CUTE presets, and the parameters and interfaces of other loaders.
+Defaults refer to `DefaultMatrixConfig`. See [Configuration space](cute/Configuration.md) for register capacity, array size, reduction width and precisions.
+
+See [@sec:cute-types] [Supported precisions and peak throughput](cute/index.md#sec:cute-types) for operations per cycle and [MMA numerical specification](cute/Numerics.md) for grouping, rounding and bit-level examples. HBL2 defaults to eight banks per core with [matrix-guided prefetching](cache/l2cache/MatrixPrefetch.md).
 
 | Date       | Version         | Description                                                   |
 | ---------- | --------------- | ------------------------------------------------------------- |
+| 2026-12-27 | kunminghu-v2r2a | Updated matrix instructions, scheduling, register organization, mixed-precision computation, memory accesses and prefetching. Added configuration ranges, per-precision throughput, MAC numerical rules and ECC and RNMI handling |
 | 2026-10-16 | kunminghu-v2r2a | XSAI control core, matrix memory paths, HBL2, and CUTE design |

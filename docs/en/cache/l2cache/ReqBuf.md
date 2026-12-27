@@ -7,9 +7,9 @@
 - If a newly arrived Acquire request shares the same address as a prefetch request being processed in the MSHR, the requests can be merged. The Acquire information is directly passed to the corresponding MSHR, allowing the MSHR to reply to the L1 Acquire upon completion. This accelerates the processing of the Acquire request and reduces the occupancy of the ReqBuf and MSHR.
 
 ### Feature 1: Request Merging
-When the RequestBuffer receives an Acquire request that shares the same address as a prefetch request in an MSHR entry, the RequestBuffer sends a merged request (aMergeTask) to the corresponding MSHR entry. This MSHR entry will be marked as mergeA, and its relevant fields will be updated.
+For a same-address prefetch that missed in the directory, is still awaiting downstream completion and has no merged demand, RequestBuffer can forward AcquireBlock or AcquirePerm as `aMergeTask` and set `mergeA`. An NtoB prefetch cannot satisfy the stronger permission required by NtoT or BtoT.
 
-The demand request types eligible for merging are AcquireBlock / AcquirePerm. A matrix Get matching an outstanding prefetch at the same address updates late-prefetch statistics and waits for further processing according to request conflict conditions.
+A matrix Get matching an outstanding prefetch updates late-prefetch statistics and waits according to the request conflict rules.
 
 ### Feature 2: Request Acceptance Conditions
 Under what conditions are requests at the RequestBuffer entrance allowed to be accepted:

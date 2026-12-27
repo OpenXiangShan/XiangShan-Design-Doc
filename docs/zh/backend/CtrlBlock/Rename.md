@@ -2,8 +2,8 @@
 
 - 版本：V2R2A
 - 状态：OK
-- 日期：2026/10/13
-- commit：[XSAI ee268923](https://github.com/OpenXiangShan/XSAI/tree/ee268923b7175d79a9d0183a0181a684ccec9487)
+- 日期：2026/12/27
+- commit：[XSAI 1476228a](https://github.com/OpenXiangShan/XSAI/tree/1476228a37152c09c0488fa3cd2c03008d3b5848)
 
 Rename 模块接收来自 Decode 模块的指令译码信息，并根据译码信息为指令分配 robIdx 和物理寄存器，通过操作数查询对应的物理寄存器。同时，该模块还会根据指令译码信息、指令提交信息和来自 RenameTable 的寄存器释放信息维护 freeList 的状态，以及根据指令译码信息和指令提交信息向 RenameTable 发送写请求，以更新推测执行时的寄存器映射状态。此外，该模块还会处理来自 ROB 的重定向请求，根据重定向信息重新更新 freeList 的状态。在完成重命名后，Rename 将重命名后的指令信息发送至 Dispatch 模块。
 
@@ -55,8 +55,8 @@ Table: mx 规模状态使用
 | msettilem/n/k | 整数寄存器或立即数 | 一个 mx 项 |
 | csrr mtilem/n/k | 一个 mx 项 | 整数寄存器 |
 | mmacc | mtilem、mtilen、mtilek | 无 mx 目的 |
-| 普通矩阵访存 | A：M/K；B：K/N；C：M/N | 无 mx 目的 |
-| whole-register 访存、mzero | 无 mx 源 | 无 mx 目的 |
+| 矩阵数据、缩放因子访存 | A 读 M/K，B 读 K/N，C 读 M/N。整寄存器形式保留源映射 | 无 mx 目的 |
+| mzero | 无 mx 源 | 无 mx 目的 |
 
 mx 空闲表参与统一分配条件。正常提交时释放被覆盖的旧物理项；重定向时，RAT、空闲表和快照沿用既有 walk/重新重命名机制恢复。
 

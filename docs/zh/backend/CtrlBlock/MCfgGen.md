@@ -2,8 +2,8 @@
 
 - 版本：V2R2A
 - 状态：OK
-- 日期：2026/10/13
-- commit：[XSAI ee268923](https://github.com/OpenXiangShan/XSAI/tree/ee268923b7175d79a9d0183a0181a684ccec9487)
+- 日期：2026/12/27
+- commit：[XSAI 1476228a](https://github.com/OpenXiangShan/XSAI/tree/1476228a37152c09c0488fa3cd2c03008d3b5848)
 
 ## 术语说明
 
@@ -49,9 +49,10 @@ Table: 当前合法的数据类型编码
 | 3 | uint8 | 10 | bf16 |
 | 4 | int32 | 11 | tf32 |
 | 5 | nvfp4 | 12 | fp32 |
-| 6 | mxfp4 | 13–15 | 未实现 |
+| 6 | mxfp4 | 13 | mxint4 |
+| 14 | mxfp8e5m2 | 15 | mxfp8e4m3 |
 
-`Mcfg` 功能单元检查 `msetcfg` 的 type_code 和 table_sel，非法编码产生非法指令异常。Mma 在执行时进一步检查 `MatrixIsaParams` 启用的 A/B/C 类型组合。`DefaultMatrixConfig` 启用 int8/uint8 到 int32、同类型 FP8 到 FP32、BF16 到 FP32。
+`table_sel=0` 时 16 个 type_code 均有定义。Mcfg 检查写入编码，Mma 再按 `MatrixIsaParams` 检查三个配置项的组合。以 mxint4 为例，两个源均须为 13，目的须为 12，且配置须开启 `Mxint4F32`。类型组合见 [CUTE](../../cute/index.md)。
 
 ## 状态更新
 
@@ -72,4 +73,4 @@ Table: MCfgGen 接口
 | walkMcfg | 输入 | CommitWidth 路配置 walk 信息 |
 | mcfg | 输出 | 当前译码使用的配置表 |
 
-实现见 [MCfgGen.scala](https://github.com/OpenXiangShan/XSAI/blob/ee268923b7175d79a9d0183a0181a684ccec9487/src/main/scala/xiangshan/backend/decode/MCfgGen.scala) 和 [MCfgBuffer.scala](https://github.com/OpenXiangShan/XSAI/blob/ee268923b7175d79a9d0183a0181a684ccec9487/src/main/scala/xiangshan/backend/rob/MCfgBuffer.scala)。
+实现见 [MCfgGen.scala](https://github.com/OpenXiangShan/XSAI/blob/1476228a37152c09c0488fa3cd2c03008d3b5848/src/main/scala/xiangshan/backend/decode/MCfgGen.scala) 和 [MCfgBuffer.scala](https://github.com/OpenXiangShan/XSAI/blob/1476228a37152c09c0488fa3cd2c03008d3b5848/src/main/scala/xiangshan/backend/rob/MCfgBuffer.scala)。

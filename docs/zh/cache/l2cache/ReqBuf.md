@@ -7,9 +7,9 @@
 - 如果有新到达的 Acquire 与 MSHR 中正在处理的预取请求地址相同，则可以进行请求融合，将 Acquire 的信息直接传到对应 MSHR 中，让 MSHR 处理完成后同时回复 L1 Acquire，从而加快了 Acquire 的处理流程，并减少了对 ReqBuf 和 MSHR 的占用。
 
 ### 特性1： 请求融合
-当 RequestBuffer 接收到的 Acquire 请求和某一项 MSHR 中的预取请求有相同地址时，RequestBuffer 会将合并请求（aMergeTask）发送到相应的 MSHR entry，该项 MSHR 会被标注mergeA并更新MSHR的相关域。
+当同地址预取在 MSHR 中未命中目录、尚未收齐下游回复且尚未合并需求时，RequestBuffer 可以将 AcquireBlock 或 AcquirePerm 作为 `aMergeTask` 发往该项，并置位 `mergeA`。若预取权限为 NtoB，而需求为 NtoT 或 BtoT，则所需权限更高，不能合并。
 
-可融合的需求请求类型为 AcquireBlock / AcquirePerm。矩阵 Get 命中同地址的未完成预取时更新晚到预取统计，并按请求冲突条件等待后续处理。
+矩阵 Get 命中同地址的未完成预取时更新晚到预取统计，并按请求冲突条件等待后续处理。
 
 ### 特性2：请求接收条件
 RequestBuffer 入口的请求在哪些情况下允许被接收：

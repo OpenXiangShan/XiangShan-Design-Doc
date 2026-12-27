@@ -2,8 +2,8 @@
 
 - Version: V2R2A
 - Status: OK
-- Date: 2026/10/13
-- commit: [XSAI ee268923](https://github.com/OpenXiangShan/XSAI/tree/ee268923b7175d79a9d0183a0181a684ccec9487)
+- Date: 2026/12/27
+- commit: [XSAI 1476228a](https://github.com/OpenXiangShan/XSAI/tree/1476228a37152c09c0488fa3cd2c03008d3b5848)
 
 ## Glossary of Terms
 
@@ -127,13 +127,13 @@ Msetcfg writeback saves the new raw configuration and the illegalInstr result. M
 
 The amuCtrl of MMA, MLS, mzero, and mrelease is written back to [AmuCtrlBuffer](./AMUCtrlBuffer.md). This buffer synchronizes allocation, commit, and redirects with the ROB. Only entries that have written back and committed normally can issue requests. Under CUTE backpressure, the buffer can retain requests after ROB retirement and feed its available capacity back into the ROB enqueue condition.
 
-After ROB commit, at most one control request per cycle passes through the XSCore arbiter. CUTE executes memory operations and computation after accepting requests. Software waits for the corresponding tasks to complete using matrix synchronization instructions.
+AmuCtrlBuffer selects the oldest eligible request in its dequeue window and sends at most one per cycle. The entry becomes reclaimable in order after the handshake. CUTE tracks completion in its issue window. Software uses matrix synchronization instructions to wait for the required stores.
 
 dirtyMs is ORed across valid commit lanes, registered, and sent to CSR as dirty_ms. The MLS signals mcommit and pendingmls report control-core commit state to the memory queue. CUTE returns matrix-task state through the completion interface.
 
 ### Differential state and commit-stall observation
 
-RAB outputs diffCommits according to newCommitSize to update the differential RAT, including mx mappings. The matrix differential interfaces provide MCFG state, AMU request events, synchronization events, and CUTE store events, covering configuration, request transmission, and data-store state.
+RAB uses newCommitSize to generate diffCommits and update the differential RAT, including mx mappings. A single AMU control event per core records commands delivered to CUTE. A separate `DiffMsyncEvent` selects at most one msyncregreset, macquire or mfence from the commit group per cycle, encoded as op 0, 1 or 2 respectively. The AMU request path records mrelease.
 
 The ROB commit-stall counter excludes MMIO and permitted WFI waits. mcorepwr does not implement a field controlling this check. The Palladium environment uses the CommitStuckFinish black box to print diagnostic information and end simulation after the debug timeout. In other environments, the fired output of this black box is fixed at 0.
 

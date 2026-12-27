@@ -16,7 +16,7 @@
 
 MLSU 的翻译和权限检查范围为起始基址。地址对齐条件 `s0_addr_aligned` 固定为 true，矩阵访存未实现非对齐异常检测；Load / Store 触发器尚未接入。矩阵数据访问使用 CUTE 与二级缓存之间的通路，未接入标量访存的 MisalignBuffer 和 Uncache 处理流程。
 
-控制核译码表包含 A / B Store，MLSU 可以生成相应描述符。CUTE 的 Store 任务统一送往 CML，以矩阵号低两位选择 C 寄存器；实际写数据来自 C 寄存器，A / B 寄存器的数据存储路径尚未实现。
+A、B 数据和缩放因子使用 TR 编号 0～3，C 数据使用 ACC 编号 4～7。MLSU 通过 `widths` 区分数据和缩放因子，CUTE 据此选择寄存器阵列和搬运单元。
 
 ## 总体设计
 
@@ -50,13 +50,15 @@ Table: A / B 加载描述符与源内存布局 {#tbl:MLSU-source-layout}
 | 普通 B | K、N | N | K |
 | 转置 B | K、N | K | N |
 
-TaskController 根据上表中的外层行数和连续维规模，配置普通 loader 或共享转置引擎。相关地址生成和 bank 映射见 [矩阵加载与存储](../../cute/MemoryLoader.md)。
+两条 TR 加载通路均按上表换算源行和连续维，存储按同一布局反向取数。缩放因子另按行和 K 分组组织，详见[矩阵加载与存储](../../cute/MemoryLoader.md)。
 
-整寄存器访存不读取普通的行步长和 mx 规模。其步长由寄存器种类确定：A / B 使用 `TRLEN / 8`，C 使用 `ARLEN / 8`；输出描述符的规模在 s3 中生成。
+非转置且 rs2=x0 时，译码仍给出两项 mx 源，s0 改用固定步长，s3 按寄存器几何生成规模。A/B 数据、C 数据、缩放因子步长分别为 T、4H、S 字节（默认 64、512、8 字节），见 [CUTE 配置](../../cute/Configuration.md)。
 
 s0 检查矩阵寄存器号是否与 A / B 或 C 类型匹配。非整寄存器访存还根据元素位宽和 `ROWNUM`、`TRLEN`、`ARLEN` 检查各维上界，超限时设置非法指令异常。CUTE 对尺寸和尾块的处理条件见 [矩阵加载与存储](../../cute/MemoryLoader.md) 与 [矩阵计算](../../cute/Compute.md)。
 
-DTLB 请求的虚拟地址为起始基址，Load 使用 `TlbCmd.read`，Store 使用 `TlbCmd.write`。当前矩阵请求不作为 hypervisor 专用访存指令发出，`hyperinst` 为无效。
+缩放因子访存要求配置启用缩放功能。非整寄存器形式还要求 mcfg 有效且对应的块缩放格式已启用。非整寄存器 C 访存若选用已启用的块缩放类型，产生非法指令异常。
+
+DTLB 以起始基址发起 `TlbCmd.read` 或 `TlbCmd.write`。非整寄存器缩放因子访存若任一规模为零，s0 抑制翻译请求，s1 忽略 TLB miss 和翻译异常，s2 屏蔽 PMP 返回。寄存器号和格式检查仍然有效。
 
 ### s1：接收 DTLB 结果
 
@@ -80,7 +82,7 @@ Table: MLSU 生成的矩阵访存控制信息 {#tbl:MLSU-descriptor}
 | --- | --- |
 | `ls` | 是否为 Store |
 | `ms` | 指令指定的矩阵寄存器号 |
-| `widths` | 普通访存来自 mcfg 类型；整寄存器 A / B 为 8 bit，C 为 32 bit |
+| `widths` | e8、e16、e32 分别为 0、1、2，scale 为 4，紧凑 e4 为 7 |
 | `baseAddr` | DTLB 返回的物理基址 |
 | `stride` | 普通访存的行步长，或整寄存器访存生成的步长 |
 | `transpose` | 是否为转置访存 |
@@ -89,7 +91,9 @@ Table: MLSU 生成的矩阵访存控制信息 {#tbl:MLSU-descriptor}
 
 整寄存器 C 访存的 `row` 为 `ROWNUM`，`column` 为 `ARLEN / 32`。整寄存器 A 的规模为 `ROWNUM × (TRLEN / 8)`；B 的描述符使用 `(TRLEN / 8) × ROWNUM`。整寄存器 B 加载仍采用普通 B 的源布局：默认描述符为 64×128，源内存实际为 128 行、每行 64 个字节，行步长为 64 B。
 
-普通 C 访存的 `widths` 由 mcfg 生成。默认 CML 的存储重排数据以 32 bit 元素组织，尚未实现由 `widths` 控制的结果类型转换和压缩存储；有效数据写回范围见 [C 存储边界](../../cute/MemoryLoader.md#sec:cute-store-boundary)。
+整寄存器 A/B 和 C 分别使用 e8 和 e32。普通 C 访存从 mcfg 取得 `widths`，ACC 结果通路以 32 bit 元素组织。写出范围见[存储边界](../../cute/MemoryLoader.md#sec:cute-store-boundary)。
+
+缩放因子描述符的 `row` 表示向量数，`column` 表示每向量因子数。A 取 M 行，B 取 N 行。每行 `ceil(K/G)` 个因子，NVFP4 取 G=16，其他块缩放类型取 G=32。整寄存器形式为 H×S 字节（默认 128×8）。
 
 MLSU 将描述符放在后端写回接口的 `amuCtrl` 中，并沿后端异常与提交路径处理。AmuCtrlBuffer 在指令正常退休后向 CUTE 转发控制请求；异常或重定向取消的未退休指令不向 CUTE 发起数据搬运。
 
@@ -101,6 +105,6 @@ MLSU 对起始基址执行一次地址翻译和权限检查。CUTE 根据该物�
 
 ## 对应实现
 
-- [MlsUnit.scala](https://github.com/OpenXiangShan/XSAI/blob/ee268923b7175d79a9d0183a0181a684ccec9487/src/main/scala/xiangshan/mem/pipeline/MlsUnit.scala)
-- [MemBlock.scala](https://github.com/OpenXiangShan/XSAI/blob/ee268923b7175d79a9d0183a0181a684ccec9487/src/main/scala/xiangshan/mem/MemBlock.scala)
-- [矩阵控制接口定义](https://github.com/OpenXiangShan/XSAI/blob/ee268923b7175d79a9d0183a0181a684ccec9487/src/main/scala/xiangshan/backend/fu/matrix/Bundles.scala)
+- [MlsUnit.scala](https://github.com/OpenXiangShan/XSAI/blob/1476228a37152c09c0488fa3cd2c03008d3b5848/src/main/scala/xiangshan/mem/pipeline/MlsUnit.scala)
+- [MemBlock.scala](https://github.com/OpenXiangShan/XSAI/blob/1476228a37152c09c0488fa3cd2c03008d3b5848/src/main/scala/xiangshan/mem/MemBlock.scala)
+- [矩阵控制接口定义](https://github.com/OpenXiangShan/XSAI/blob/1476228a37152c09c0488fa3cd2c03008d3b5848/src/main/scala/xiangshan/backend/fu/matrix/Bundles.scala)

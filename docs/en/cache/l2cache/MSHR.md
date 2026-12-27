@@ -247,6 +247,8 @@ An MSHR is allocated when PutFullData misses, hits BRANCH, or hits a line with a
 
 MakeUnique is a permission transaction that returns no old-line data. When its Comp response arrives, the MSHR marks `w_grantfirst`, `w_grantlast`, and `w_grant` complete. The `mp_grant` refill task can be issued only after all required Probe responses arrive. A Put miss also queries a replacement way and releases the old cache line through the existing flow when needed.
 
+A PutFullData miss also sets `req_mayRepl`. When a downstream Snoop or upstream Release hits the victim, the MSHR updates the victim state for that nested transaction. The victim is tracked separately from the new line waiting in RefillBuffer.
+
 The Put refill task's response type is AccessAck with param equal to 0. The task sets `useProbeData` to false to select the new Put data in RefillBuffer. The updated line state is TIP, dirty is 1, and clients is 0, indicating that L2 holds the new data and upper-level copies have been invalidated.
 
 AccessAck returns through regular channel D, with the matrix index carried by AmeIndex. The MSHR continues tracking permission, Probe, and replacement operations for the request and is released after all Schedule / Wait entries complete.

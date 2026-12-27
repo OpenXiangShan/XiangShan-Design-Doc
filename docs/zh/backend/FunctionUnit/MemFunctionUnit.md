@@ -2,8 +2,8 @@
 
 - 版本：V2R2A
 - 状态：OK
-- 日期：2026/10/13
-- commit：[XSAI ee268923](https://github.com/OpenXiangShan/XSAI/tree/ee268923b7175d79a9d0183a0181a684ccec9487)
+- 日期：2026/12/27
+- commit：[XSAI 1476228a](https://github.com/OpenXiangShan/XSAI/tree/1476228a37152c09c0488fa3cd2c03008d3b5848)
 
 标量访存功能单元包括 ldu, stu, mou；XSAI 另在 Mem 调度与执行通路增加 MLSU0，负责矩阵访存控制请求的地址和参数检查。每个功能单元支持的指令如下表：
 
@@ -85,7 +85,7 @@ table: mou fu 支持的指令
 
 ## MLSU
 
-MLSU0 接收矩阵访存指令，读取整数基址、整数步长与 mx 规模状态，并携带译码阶段取得的 mcfg 快照。MlsUnit 按 type_code 映射元素位宽，接入 DTLB、PMP、矩阵访存队列和重发通路，检查起始基址的翻译、访问权限、矩阵寄存器类别及规模，再向后端写回异常信息或 AMU 访存控制参数。该检查路径未调用 mcfg 的 `isSupported`。
+MLSU0 接收矩阵访存指令，读取整数基址、步长和 mx 规模，随指令取得 mcfg 快照。MlsUnit 根据访存类别检查寄存器号、规模和缩放格式，并通过 DTLB 和 PMP 检查起始基址。后端接收异常信息或 AMU 访存描述符。
 
 Table: MLSU 支持的指令
 
@@ -95,13 +95,13 @@ Table: MLSU 支持的指令
 | 转置装载 | mla.t、mlb.t、mlc.t | 装载时转置 |
 | 普通存储 | msa、msb、msc | 存储 A、B 或累加器 C |
 | 转置存储 | msa.t、msb.t、msc.t | 存储时转置 |
-| 整寄存器装载 | mla.whole、mlb.whole、mlc.whole | 装载完整 tile 或累加器寄存器 |
-| 整寄存器存储 | msc.whole | 存储完整累加器寄存器 |
+| 缩放因子装载 | MLASCALE、MLBSCALE、MLASCALET、MLBSCALET | 普通或转置读取 A/B 缩放因子 |
+| 缩放因子存储 | MSASCALE、MSBSCALE、MSASCALET、MSBSCALET | 普通或转置写出 A/B 缩放因子 |
 
-whole 形式在 MlsUnit 中按寄存器物理几何确定规模和步长。有效译码中的 whole Store 为 msc.whole，msa.whole 和 msb.whole 未接入译码表。
+非转置的 A、B、C 数据及 A、B 缩放因子访存均可用 rs2=x0 选择整寄存器形式。MlsUnit 按寄存器物理容量生成规模和步长。
 
-上述指令均可在控制核中译码并生成访存描述符。CUTE 的 Store 描述符统一送往 CML，从 C 寄存器读取待存数据；msa / msb 及其转置形式尚无 A / B 数据存储通路。详细的数据通路见 [MLSU](../../memblock/LSU/MLSU.md)。
+A/B 数据、缩放因子与 C 数据分别由 TS0、SS0 和 AS0 写回。各类存储的对齐和长度条件见[矩阵加载与存储](../../cute/MemoryLoader.md)。
 
 MLSU 的控制结果写入 [AmuCtrlBuffer](../CtrlBlock/AMUCtrlBuffer.md)，待 ROB 提交后送往 CUTE 执行数据搬运。矩阵访存的队列、跨页检查和翻译路径见 [MLSU](../../memblock/LSU/MLSU.md)。
 
-实现见 [MlsUnit.scala](https://github.com/OpenXiangShan/XSAI/blob/ee268923b7175d79a9d0183a0181a684ccec9487/src/main/scala/xiangshan/mem/pipeline/MlsUnit.scala)。
+实现见 [MlsUnit.scala](https://github.com/OpenXiangShan/XSAI/blob/1476228a37152c09c0488fa3cd2c03008d3b5848/src/main/scala/xiangshan/mem/pipeline/MlsUnit.scala)。

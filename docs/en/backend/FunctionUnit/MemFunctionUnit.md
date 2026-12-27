@@ -2,8 +2,8 @@
 
 - Version: V2R2A
 - Status: OK
-- Date: 2026/10/13
-- commit: [XSAI ee268923](https://github.com/OpenXiangShan/XSAI/tree/ee268923b7175d79a9d0183a0181a684ccec9487)
+- Date: 2026/12/27
+- commit: [XSAI 1476228a](https://github.com/OpenXiangShan/XSAI/tree/1476228a37152c09c0488fa3cd2c03008d3b5848)
 
 The scalar memory functional units include ldu, stu, and mou. XSAI adds MLSU0 to the Mem scheduling and execution path to check addresses and parameters for matrix memory control requests. The instructions supported by each functional unit are listed below:
 
@@ -85,7 +85,7 @@ Table: Instructions Supported by mou fu
 
 ## MLSU
 
-MLSU0 receives matrix memory instructions, reads the integer base address, integer stride, and mx dimension state, and carries the mcfg snapshot obtained at decode. MlsUnit maps type_code to element width and connects to DTLB, PMP, the matrix memory queue, and the replay path. It checks translation and permissions for the starting base address, matrix register class, and dimensions, then writes exception information or AMU memory control parameters back to the backend. This check path does not call mcfg's `isSupported`.
+MLSU0 receives matrix memory instructions with the integer base, stride, mx dimensions and an mcfg snapshot. MlsUnit checks the register class, dimensions and scale format for the operation and checks the base through the DTLB and PMP. It returns exceptions or an AMU memory descriptor to the backend.
 
 Table: Instructions Supported by MLSU
 
@@ -95,13 +95,13 @@ Table: Instructions Supported by MLSU
 | Transpose load       | mla.t, mlb.t, mlc.t             | Transpose during loading                     |
 | Ordinary store       | msa, msb, msc                   | Store A, B, or accumulator C                 |
 | Transpose store      | msa.t, msb.t, msc.t             | Transpose during storing                     |
-| Whole-register load  | mla.whole, mlb.whole, mlc.whole | Load a complete tile or accumulator register |
-| Whole-register store | msc.whole                       | Store a complete accumulator register        |
+| Scale load | MLASCALE, MLBSCALE, MLASCALET, MLBSCALET | Load ordinary or transposed A/B scales |
+| Scale store | MSASCALE, MSBSCALE, MSASCALET, MSBSCALET | Store ordinary or transposed A/B scales |
 
-For whole forms, MlsUnit derives dimensions and stride from the physical register geometry. The valid whole Store decode is msc.whole; msa.whole and msb.whole are not connected to the decode table.
+Untransposed A, B and C data transfers and A and B scale transfers select whole-register mode with rs2=x0. MlsUnit derives dimensions and stride from physical register capacity.
 
-The control core can decode all instructions above and generate memory descriptors. CUTE sends every Store descriptor to CML, which reads the data to store from C registers; msa / msb and their transpose forms do not yet have an A / B data store path. See [MLSU](../../memblock/LSU/MLSU.md) for the datapath.
+TS0, SS0 and AS0 write back A/B data, scale factors and C data respectively. See [matrix loads and stores](../../cute/MemoryLoader.md) for alignment and length constraints.
 
 MLSU writes its control results to [AmuCtrlBuffer](../CtrlBlock/AMUCtrlBuffer.md), which sends them to CUTE for data movement after ROB commit. See [MLSU](../../memblock/LSU/MLSU.md) for matrix memory queues, cross-page checks, and translation paths.
 
-See [MlsUnit.scala](https://github.com/OpenXiangShan/XSAI/blob/ee268923b7175d79a9d0183a0181a684ccec9487/src/main/scala/xiangshan/mem/pipeline/MlsUnit.scala).
+See [MlsUnit.scala](https://github.com/OpenXiangShan/XSAI/blob/1476228a37152c09c0488fa3cd2c03008d3b5848/src/main/scala/xiangshan/mem/pipeline/MlsUnit.scala).

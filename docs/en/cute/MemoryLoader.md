@@ -1,142 +1,91 @@
-# Matrix Loads and Stores: MemoryLoader
+# Matrix Loads and Stores: MemoryLoader {#sec:cute-loader}
 
-## Design Specifications
+## Design Specifications {#sec:cute-loader-spec}
 
-MemoryLoader transfers external row-based data into MatrixReg or writes C register results back to external memory. The default external data width is 64 B, while a MatrixReg bank entry is 32 B; one external response typically requires two internal writes.
+MemoryLoader moves data between memory and the [matrix registers](MatrixReg.md). Using the notation in [Configuration space](Configuration.md), one beat carries D bytes (64 B with HBL2). Loads update masked positions and stores use full-mask PutFullData.
 
-In the default `ALBLCLLCSL` configuration, ordinary A/B loaders and C load/store use legacy implementations. A and B transpose loads both use the `TransposeLoadEngine` in the AML wrapper, while BML handles ordinary B loads. Parameterized channel implementations provide an alternative static configuration; see [Parameterized Loaders](#sec:cute-parameterized-loader).
+## Overall Design {#sec:cute-loader-design}
 
-## Overall Design
+![Matrix load, rearrangement and store paths](./figure/cute-loaders.svg){#fig:cute-loaders}
 
-![Data buffering for ordinary loads, transpose loads, and C stores](./figure/cute-loaders.svg){#fig:cute-loaders}
+In [@fig:cute-loaders], either TL0 or TL1 can load A or B in ordinary or transposed order. SL0 and SL1 load scales. AL0 loads ACC. TS0, SS0 and AS0 write TR, scales and ACC back to memory, respectively. TaskController prefers TL0 and SL0 when available.
 
-In [@fig:cute-loaders], ordinary A/B responses recover the target bank and entry from the transaction ID, then write MatrixReg through response buffers. The transpose path first collects data by source row, then distributes fragments to multiple banks. C store first reads 8×8 result blocks, assembles 64 B write requests through a FIFO and two-slot rearrangement buffer, and finally waits for external write acknowledgements.
+Each unit captures its configuration on the task handshake. After the last load request, responses may still be in flight or waiting for a register write. After the last store request, all write acknowledgments must arrive. A completion handshake releases the resource. See [TaskController](TaskController.md) for dependencies and memory ordering.
 
-## Task Configuration and Completion
+## TR Loads {#sec:cute-tr-load}
 
-TaskController starts a loader through `MicroTaskValid` and `MicroTaskReady`, and reclaims execution resources through `MicroTaskEndValid` and `MicroTaskEndReady`. CML load and store have separate task ready, valid, and completion signals, and each stores its own target C register number.
+### Address Generation {#sec:cute-tr-address}
 
-After starting, the loader latches the address, stride, matrix dimensions, register number, and relevant modes. Request counters advance on external request `fire`, response counters on return handshakes, and internal write counters during filling. A load completes once all data has been filled into MatrixReg; a store completes once all data has been sent and all write acknowledgements have arrived.
-
-## Ordinary A/B Loads
-
-### Address Generation
-
-The outer coordinate of an ordinary A load is M, and that of an ordinary B load is N; both have an inner reduction dimension arranged as contiguous bytes. For outer row `r` and external beat `b` within that row:
+Ordinary A and B occupy M×K and N×K elements in memory. Transposed layouts occupy K×M and K×N. Let r be the memory row, b the beat within the row, L the contiguous element count and w the element width in bits. Base and stride use bytes. See [MLSU](../memblock/LSU/MLSU.md#tbl:MLSU-source-layout) for the instruction fields.
 
 ```text
-memoryAddress = baseAddr + r * stride + b * 64
-targetBank    = r % 8
-targetEntry   = floor(r / 8) * 2 + b * 2
+rowBytes = ceil(L * w / 8)
+beats    = ceil(rowBytes / D)
+address  = base + r * stride + b * D
 ```
 
-One 64 B response is split into two 32 B entries at `targetEntry` and `targetEntry+1`. The factor of 2 in the internal physical row spacing comes from the full AB register row capacity; short-K tasks use the same fixed spacing.
+The legacy implementation uses one request port. Groups contain up to P rows (default 8). Traverse rows for each beat, then advance the beat, then the group. Reads fetch a full beat, including at the tail. Zero rows or beats complete immediately.
 
-MLSU generates A descriptors as `row=M, column=K` and B descriptors as `row=K, column=N`. These fields hold architectural shapes, which TaskController interprets by operation class: ordinary B uses N outer rows with K contiguous elements per row; transpose B loads from K source rows with N contiguous elements per row. Transpose A likewise changes the source row count to K and the elements per row to M. See [MLSU Source Memory Layout](../memblock/LSU/MLSU.md#tbl:MLSU-source-layout) for the four source layouts and their relation to whole-register B.
+### Response and Fill {#sec:cute-tr-fill}
 
-Ordinary legacy loaders use external request channel 0. Requests are interleaved across a group of up to eight outer rows before advancing to the next external beat and row group; each request still transfers only one 64 B beat from one row. The controller may issue further requests before earlier requests return, subject to the transaction ID pool and return-buffer capacity.
+Single-channel requests encode register coordinates, a last-beat flag and XOR exchange control in SourceID. Each response recovers its own position. Memory element `(r,c)` maps to TR position `(r,c)` for an ordinary load and `(c,r)` for a transpose load. Both use the same line scatter path.
 
-### Response Placement and Filling
+The tail mask has nibble granularity. For example, 65 e4 elements occupy 33 B and update only the low nibble of the last byte. Masked positions retain their values. The remaining transfer count starts at `rows × beats` and decreases by the number of `lines.fire` handshakes each cycle. Completion follows the last register write.
 
-When a request issues, the loader records its target bank, starting entry, and tail-beat flag indexed by the allocated SourceID. On response return, a SourceID table lookup recovers the write location. Response data enters the fill table, and the target bank's queue stores the corresponding fill-entry index.
+## Scale Loads and Stores {#sec:cute-scale-transfer}
 
-Each bank takes pending fill entries from its own queue, writes the low 32 B first, and then writes the high 32 B. Different banks may advance internal fills simultaneously; a full fill queue in one bank backpressures responses for that bank. Even the final memory response must pass through the fill queue and two internal writes before the loader can complete the task.
+Each scale occupies 1 B. Ordinary layout stores groups within a row. Transposed layout stores rows within a group. `ScaleWalk` tracks an outer coordinate and an inner offset, splitting at the nearest row end, cache-line boundary or register fragment boundary. SL reads aligned cache lines and selects valid bytes by offset.
 
-The tail beat records the valid byte count, which the loader expands into a prefix mask and splits into two 32 B write masks. MatrixReg bytes outside the valid range retain their previous values. The external read still covers the entire beat, so source memory must provide readable space for a complete beat.
+For ordinary layout, consecutive short rows can share a beat when the base is aligned and stride equals the scale count per row. Full rows of S scales with `0<S<D` pack up to `D/S` rows per beat (default 64/8=8). SS0 collects fragments and issues a write on a full beat or task end. It buffers outstanding synchronous reads under downstream stalls.
 
-### AB Zeroing
+## ACC Loads and Stores {#sec:cute-acc-transfer}
 
-`ZeroTr` uses AML's zero-load mode to write all zeros with a full-byte mask to every bank, entry by entry. Each bank has 32 entries by default, so the entire selected AB register is zeroed without external requests. Zero-load mode shares AML's task resource with ordinary and transpose loads.
+### Loads {#sec:cute-acc-load}
 
-## A/B Transpose Loads
+AL0 loads e32 with the base and multi-row stride aligned to D bytes (default 64 B). A response has `D/4` elements in `D/(4P)` pieces (default 16 elements in two pieces). Ordinary loads distribute across block columns and transposed loads across block rows, writing up to two pieces at a time.
 
-### Tasks and Resources
+After transposition, source `(r,c)` selects `bank=c%P`, `lane=r%P` and block `(floor(c/P),floor(r/P))` (default P=8). Parity mapping allows the two slots to write different SRAMs in one cycle. The final byte mask preserves unwritten lanes.
 
-Both transpose A and transpose B route to AML's `TransposeLoadEngine`. Ordinary B loads use BML and may overlap an AML transpose task on a different AB register; ordinary A, A/B transpose, and ZeroTr execute serially through AML.
+### Stores {#sec:cute-acc-store}
 
-The transpose engine defines the transfer region by source rows and columns and converts source-matrix columns into outer rows of the AB register. The default external beat is 64 B, with e8, e16, or e32 element formats; e4 triggers a format assertion. The input base address must be 64 B aligned, as must stride when there are multiple source rows. Source row count times element bytes must not exceed `Tensor_K`, and source column count must not exceed `Tensor_MN`. Zero-sized tasks complete immediately.
+Legacy and parameterized AS0 share `driveAccStore`. Ordinary stores concatenate `D/(4P)` adjacent block words from one bank (default 2). Transposed stores gather one lane across banks to form D bytes (default 64 B) in column order. Reads check output queue space. The send cursor generates addresses after enqueue. Request and ACK handshakes increment separate counters.
 
-### Two-Slot Collection and Tags
-
-The engine has two collection slots, each holding eight 512-bit source-row responses, totaling 512 B. It reserves a slot before issuing its requests and tracks expected, issued, and received masks separately. Response SourceID carries the slot number and source row number, so tags recover data placement; out-of-order returns do not change matrix coordinates.
-
-Physical response lanes receive data according to the source-row and channel assignment rules. A slot enters transpose writeback after all responses covered by its expected mask have arrived. The two slots collect and drain adjacent blocks independently; full slots or blocked writeback stop subsequent requests.
-
-### Transpose Writeback
-
-After a slot fills, fixed wiring selects elements from its eight source rows to assemble fragments for the target banks. Writeback has two register stages: the first selects transpose fragments; the second places them in the target entry at fixed 8 B increments and outputs per-bank addresses, data, and byte masks.
-
-The writeback pipeline accepts backpressure and releases the current fragment only on a writeback handshake. After the final memory response arrives, remaining fragments continue through the transpose and writeback pipeline; task completion is generated after the final fragment is written. The AML adapter converts writeback into per-bank AB byte writes, with uncovered bytes retaining their previous values.
-
-## Default C Loads
-
-### Ordinary Loads
-
-Ordinary CML loads access memory at `baseAddr + m*stride + beat*64`. In the default e32 format, each response contains 16 elements from the same source row and splits into two 32 B entries. The target bank is `m%8`, and entries use the fixed C row-group spacing:
-
-```text
-entry = floor(m / 8) * 16 + beat * 2 + fillPhase
-fillPhase = 0 or 1
-```
-
-Internal write masks limit tail bytes; unwritten C lanes retain their previous values. CML load and store have independent state machines and target registers and may overlap on different C registers. They share a configuration payload; TaskController selects and sends one task configuration per cycle.
-
-### Transpose Loads
-
-Default legacy CML supports e32 transpose loads. The 16 elements in a source row become separate rows of the transposed matrix; the source row coordinate determines the target lane, while the source column coordinate determines the target bank and entry row group.
-
-One 64 B response is processed in two phases, each handling eight elements and writing one 32-bit lane to each of the eight banks. Only that lane's four-byte mask is enabled. The target entry is formed from the source column's 8-row group and the source row's 8-column group, retaining the same fixed physical row-group spacing as ordinary C layout. Tail validity is limited per element; uncovered lanes are not zeroed.
-
-### C Zeroing
-
-`ZeroAcc` uses the CML load path to write zeros with full masks to all 256 entries in every bank of the selected C register, without accessing external memory. Zeroing covers the whole register regardless of the current smaller matrix shape.
-
-TaskController selects ordinary load or zero-load mode for CML, with `RepeatRowLoad` held false; the corresponding repeated-row fill logic in CML is disabled.
-
-## Default C Stores
-
-### Reads and Two-Slot Rearrangement
-
-CML store reads the same entry from all eight banks to obtain an 8×8×32-bit block, totaling 256 B. Returned data enters a block FIFO of depth 4. SRAM reads have one-cycle latency, so the read-request full threshold reserves one queue position for an in-flight return.
-
-The rearrangement buffer has two slots. Each slot holds eight rows and collects two 32 B fragments per row to form eight 64 B requests, totaling 512 B. Ordinary stores concatenate the same row from adjacent N blocks; transpose stores first exchange rows and columns within an 8×8 block, then concatenate along the original M direction. Block-read traversal therefore differs between the modes: N blocks vary fastest for ordinary stores, and M blocks vary fastest for transpose stores.
-
-The two slots track filling and draining separately, allowing one slot to send requests while the other collects MatrixReg returns. When external ready is low, the current output is retained, and its slot cannot be reused early.
-
-### Addresses and Acknowledgements
-
-For ordinary stores, M is the outer dimension and N the contiguous dimension; for transpose stores, N is the outer dimension and M the contiguous dimension. Each request address is the outer-row start plus the byte offset along the contiguous dimension; stride is in bytes. Physical C entry reads always use the fixed row-group spacing `Tensor_MN/Matrix_MN = 16`.
-
-CML holds 64 entries of pending-write state. A successfully issued request marks its SourceID as in flight; a write ACK clears it. Unacknowledged writes may remain after all data has been sent; store completes and allows a dependent Release to issue only after every acknowledgement arrives.
+Let `z=D/(4P)`. Each read grant provides `min(2,z)` words per bank. A beat requires `ceil(z/2)` grants, one by default. For P=4 and D=64 B, the first half is buffered until the second grant returns the other half.
 
 ### Store Boundaries {#sec:cute-store-boundary}
 
-Default C store handles e32 INT32/FP32 elements; data layout and rearrangement are based on `ResultWidthByte=4`. The MLS descriptor's `widths` affects addresses and request counts, but store buffering, concatenation, and tail zero filling always use 32-bit elements. e8, e16, and e4 descriptors change the counts without changing the data format, so store tasks must use e32.
+These conditions refer to memory rows after transpose selection. Nonempty stores require a D-byte aligned base (default 64 B). For multiple rows with whole-beat stride, align stride to D bytes and avoid overlap.
 
-Default C store issues complete 64 B `PutFullData` requests with an all-ones mask. Elements beyond the logical extent in the final contiguous-dimension request are filled with zeros and written to external memory together with valid elements; every byte covered by that request is updated.
+Table: Matrix store constraints {#tbl:cute-store-limits}
 
-For example, an e32 row with only eight elements to store occupies 32 B, but its final request still covers 64 B; the second half is zeroed by the tail rule. Software must reserve space for the complete write beat, particularly for the final group of a transpose store with fewer than 16 elements along M.
+| Unit | Contiguous dimension and stride | Default configuration | Empty task |
+| --- | --- | --- | --- |
+| TS0 | Row length a multiple of `8D/w` elements | Multiples of 128, 64, 32, 16 for e4, e8, e16, e32 | Complete immediately |
+| AS0 | N normally or M when transposed a multiple of `D/4` | Multiple of 16 e32 elements | Assertion |
+| SS0 ordinary | Compact stride equal to row bytes or D-byte aligned rows | Compact or 64 B aligned | Complete immediately |
+| SS0 transposed | Row bytes and stride multiples of D | Multiples of 64 B | Complete immediately |
 
-Store dispatch always uses CML and selects a C register using the low two bits of `ms`, so C is the valid store class. A/B store descriptors generated by MLSU also enter this dispatch branch and actually read the C register with the same low-two-bit number. AB registers have only load-write and compute-read ports; current A/B stores do not perform the architecturally defined AB writeback.
+TS0 and AS0 do not support partial tail writes. Ordinary SS0 zero-fills unused bytes in the last compact beat or at the end of each separately stored row. Reserve space for the full writes. For example, nine rows of eight scales with an 8 B stride write two cache lines, with 56 zero bytes at the end of the second. CUTE checks these requirements with assertions. Violations do not raise precise MLSU exceptions.
+
+## Register Zeroing {#sec:cute-zero}
+
+ZeroTr generates zeros locally in TL and the associated SL and waits for both to finish. ZeroAcc uses AL0 to clear the entire ACC. Zeroing covers the full register capacity without accessing HBL2.
 
 ## Parameterized Loaders {#sec:cute-parameterized-loader}
 
-`LoaderBridgeChannelConfig` selects implementations separately for A load, B load, C load, and C store: `L` selects legacy, while `1`, `2`, `4`, and `8` select parameterized modules with the corresponding response width. C load and C store share a module and must both use either legacy or parameterized implementations; the parameterized module may select different response widths for load and store internally.
+`LoaderBridgeChannelConfig` specifies TL0, TL1, AL0, TS0 and AS0 in order. `L` selects legacy. A numeric width of 1, 2, 4 or 8 selects a parameterized path and must divide `Matrix_MN`. AL0 and AS0 must both be legacy or both parameterized. Their numeric widths may differ. SL0, SL1 and SS0 use fixed single-channel implementations.
 
-Table: Differences between parameterized data paths and default paths {#tbl:cute-parameterized-loaders}
+Table: Parameterized memory paths {#tbl:cute-parameterized-loaders}
 
-| Module                     | Mechanism                                                                                                           | Current functional boundaries                                                               |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `MultiChannelsABMemLoader` | Independent row/beat counters, request FIFO, and return fill queue per bank; SourceID encodes tail, bank, and entry | Ordinary loads; transposition still uses the separate engine in the AML wrapper             |
-| `ResponseChannelBridge`    | Routes by the SourceID bank field through an Omega network to bank-group queues                                     | Routing contention and full queues cause backpressure                                       |
-| Parameterized C load       | Independent counters and fill queue per bank                                                                        | Uses ordinary-load layout; the transpose flag is not latched or used for address generation |
-| Parameterized C store      | A depth-4 read-return queue per bank, with a collector combining two 32 B returns into 64 B                         | Ordinary path; transpose address state and in-block transposition remain incomplete         |
-| Parameterized C store ACK  | Counts ACKs per lane directly by default; may also count per bank                                                   | Completes when all expected ACKs arrive                                                     |
+| Path | Requests and responses | Depth or mode defaults for parameterized paths |
+| --- | --- | --- |
+| TL0, TL1 | Each has P independent row cursors and P response FIFOs of depth `TrLoadResponseFifoDepth`. Conflicting physical writes arbitrate | 8 FIFOs per loader, depth 2 |
+| AL0 | P banks maintain request progress and data and metadata queues of depth `AccLoader0FillQueueDepth`. Supports transpose | 8 banks, depth 2 |
+| TS0 | Issue TR writes at the configured width and receive ACKs on P lanes | 8 ACK lanes |
+| AS0 | Independent banks for ordinary stores, coordinated reads for transpose. `AccStorer0DirectAckCountMode` selects the ACK path | Count ACKs directly |
 
-Parameterized AB return queues have a default depth of 2, C load fill queues a default depth of 2, and response-bridge queues a default depth of 8 per bank. The Omega network consists of multiple layers of 2×2 combinational switches and perfect shuffles; responses enter bank-group queues at the network outputs. Path contention or full queues propagate backpressure to the inputs.
+`ResponseChannelBridge` uses the response ID to route through the Omega network to a per-bank queue of depth `ResponseBridgeQueueDepth` (default 8). Path conflicts and full queues cause backpressure. See [Memory interface and integration](Integration.md) for arbitration and response IDs.
 
-Parameterized C store holds `transpose_scp_addr` at zero, and the collector concatenates two 32 B returns in the original bank order. Transpose mode currently lacks block-by-block address advancement and in-block row/column exchange, so transpose loads or stores require legacy CML. Parameterized store also issues full-mask 64 B writes; its collector concatenates original data, and its counter and data-selection logic determine tail behavior.
+## Implementation References {#sec:cute-loader-sources}
 
-## Implementation References
-
-This section corresponds to [TaskController shape interpretation](https://github.com/OpenXiangShan/CUTE/blob/d27b93d61c359478f4202f8f42cbfe82c830912a/src/main/scala/TaskController.scala), [AMemoryLoader](https://github.com/OpenXiangShan/CUTE/blob/d27b93d61c359478f4202f8f42cbfe82c830912a/src/main/scala/AMemoryLoader.scala), [BMemoryLoader](https://github.com/OpenXiangShan/CUTE/blob/d27b93d61c359478f4202f8f42cbfe82c830912a/src/main/scala/BMemoryLoader.scala), [TransposeLoadEngine](https://github.com/OpenXiangShan/CUTE/blob/d27b93d61c359478f4202f8f42cbfe82c830912a/src/main/scala/TransposeLoadEngine.scala), [CMemoryLoader](https://github.com/OpenXiangShan/CUTE/blob/d27b93d61c359478f4202f8f42cbfe82c830912a/src/main/scala/CMemoryLoader.scala), and [MultiChannelsCML](https://github.com/OpenXiangShan/CUTE/blob/d27b93d61c359478f4202f8f42cbfe82c830912a/src/main/scala/MultiChannelsCML.scala).
+[TrMemoryLS.scala](https://github.com/OpenXiangShan/CUTE/blob/36d1527f5ee490626b6a5043ae347f839518bf3e/src/main/scala/TrMemoryLS.scala) · [ScaleMemoryLS.scala](https://github.com/OpenXiangShan/CUTE/blob/36d1527f5ee490626b6a5043ae347f839518bf3e/src/main/scala/ScaleMemoryLS.scala) · [AccMemoryLS.scala](https://github.com/OpenXiangShan/CUTE/blob/36d1527f5ee490626b6a5043ae347f839518bf3e/src/main/scala/AccMemoryLS.scala) · [MultiChannelTrMLS.scala](https://github.com/OpenXiangShan/CUTE/blob/36d1527f5ee490626b6a5043ae347f839518bf3e/src/main/scala/MultiChannelTrMLS.scala) · [MultiChannelAccMLS.scala](https://github.com/OpenXiangShan/CUTE/blob/36d1527f5ee490626b6a5043ae347f839518bf3e/src/main/scala/MultiChannelAccMLS.scala) · [ResponseChannelBridge.scala](https://github.com/OpenXiangShan/CUTE/blob/36d1527f5ee490626b6a5043ae347f839518bf3e/src/main/scala/ResponseChannelBridge.scala)
